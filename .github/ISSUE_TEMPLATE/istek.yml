@@ -1,0 +1,10 @@
+name: Feature request / Özellik isteği
+description: An idea for a scene, a widget or the app / Sahne, widget ya da uygulama için bir fikir
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and why? / Ne istersin, neden?
+    validations:
+      required: true

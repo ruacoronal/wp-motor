@@ -1,0 +1,13 @@
+# Derleme çıktıları
+*.exe
+*.pdb
+cikti/
+
+# Kişisel ayarlar ve notlar
+veri/
+hata.txt
+
+# Araçlar
+.vs/
+.vscode/
+Thumbs.db

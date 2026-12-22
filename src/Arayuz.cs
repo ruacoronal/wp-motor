@@ -1,0 +1,977 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using WF = System.Windows.Forms;
+
+namespace WpMotor
+{
+    partial class Ui
+    {
+        Settings set;
+        Engine eng;
+        Window w;
+        WF.NotifyIcon tray;
+        Application app;
+        bool quitting, filling;
+        string monitor, sceneId;
+        readonly Dictionary<string, WriteableBitmap> bmp = new Dictionary<string, WriteableBitmap>();
+        readonly Dictionary<string, Border> cards = new Dictionary<string, Border>();
+        readonly Dictionary<string, TextBlock> badges = new Dictionary<string, TextBlock>();
+        readonly Dictionary<string, string> errors = new Dictionary<string, string>();
+        DispatcherTimer save, compile, tick;
+        System.Drawing.Icon icon;
+        readonly Dictionary<string, Button> stars = new Dictionary<string, Button>();
+
+        T F<T>(string n) where T : class { return w == null ? null : w.FindName(n) as T; }
+        Brush Br(string k) { return (Brush)w.FindResource(k); }
+
+        public static int Run(EventWaitHandle ev, bool hidden, string file)
+        {
+            var u = new Ui { app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown } };
+            u.app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
+            {
+                e.Handled = true;
+                MessageBox.Show(e.Exception.Message, "WP MOTOR");
+            };
+            u.set = Settings.Load();
+            L.Init(u.set.Lang);
+            u.eng = new Engine(u.set);
+            u.Shell();
+            u.StartAll();
+            Handoff.Take(); // yarım kalmış bir istek sonradan açılmasın
+            Listen(ev, delegate { u.app.Dispatcher.BeginInvoke(new Action(u.Called)); });
+            using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Handoff.QuitEvent)) // kurulum dosyaları değiştirecek
+                {
+                    Listen(quit, delegate { u.app.Dispatcher.BeginInvoke(new Action(u.Quit)); });
+                    if (file != null) u.app.Dispatcher.BeginInvoke(new Action(delegate { u.Wallpaper(file); }));
+                    if (!hidden) u.Show();
+                    return u.app.Run();
+                }
+        }
+
+        static void Listen(EventWaitHandle e, Action act)
+        {
+            new Thread(delegate()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        e.WaitOne();
+                        act();
+                    }
+                }
+                catch (ObjectDisposedException) { } // program kapanıyor
+            }) { IsBackground = true }.Start();
+        }
+
+        /// <summary>Program ikinci kez açıldı: dosyayla geldiyse onu duvar kağıdı yapar, yoksa pencereyi gösterir.</summary>
+        void Called()
+        {
+            string f = Handoff.Take();
+            if (f == null) Show();
+            else Wallpaper(f);
+        }
+
+        /// <summary>Gezginden gelen fotoğrafı ya da videoyu pencereyi açmadan bütün ekranlara koyar.</summary>
+        void Wallpaper(string file)
+        {
+            string x = Path.GetExtension(file).ToLowerInvariant();
+            string id = Registration.Videos.Contains(x) ? "video" : Registration.Photos.Contains(x) ? "foto" : null;
+            if (id == null || !File.Exists(file))
+            {
+                tray.ShowBalloonTip(5000, "WP MOTOR", L.F("Bu dosya duvar kağıdı yapılamıyor: {0}", Path.GetFileName(file)), WF.ToolTipIcon.None);
+                return;
+            }
+            set.SetFile(id, file);
+            foreach (string m in MonitorInfo.All().Select(delegate(MonitorInfo q) { return q.Id; }).Concat(new[] { "*" }))
+                set.SetScene(m, id);
+            sceneId = id;
+            eng.Nudge();
+            Later();
+            InWindow(delegate
+            {
+                Changed();
+                Inspector();
+            });
+        }
+
+        void StartAll()
+        {
+            eng.Start();
+            Weather.Start(set);
+            Sys.Start(set);
+            Music.Start(set);
+            Controls.Start(set);
+        }
+
+        /// <summary>Pencere kapalıyken de yaşayan parça: bildirim simgesi, zamanlayıcılar ve motor olayları.</summary>
+        void Shell()
+        {
+            ThreadName.Set("arayuz");
+            icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            save = Timer(400, delegate
+            {
+                save.Stop();
+                Remember();
+                TrySave();
+            });
+            compile = Timer(350, delegate
+            {
+                compile.Stop();
+                if (w != null) eng.SetDraft(editId ?? "taslak", F<TextBox>("Kod").Text);
+            });
+            tick = Timer(500, delegate { Status(); });
+            wMon = WMonitor().Id;
+            undoNow = LayoutState();
+
+            eng.Thumb += OnThumb;
+            eng.PreviewFrame += OnPreview;
+            eng.ScenesChanged += delegate
+            {
+                InWindow(delegate
+                {
+                    errors.Clear();
+                    Cards();
+                    Inspector();
+                });
+            };
+            eng.SceneError += delegate(string id, string e)
+            {
+                UiRun(delegate
+                {
+                    errors[id] = e;
+                    if (w != null && id == sceneId) Inspector();
+                });
+            };
+            eng.DraftResult += delegate(string e)
+            {
+                InWindow(delegate { DraftResult(e); });
+            };
+            eng.WidgetChanged += delegate
+            {
+                UiRun(delegate
+                {
+                    Later();
+                    if (w == null) return;
+                    WFrames();
+                    WInspect();
+                });
+            };
+            eng.Hotkey += delegate(int id)
+            {
+                UiRun(delegate
+                {
+                    if (id == 1) TogglePause();
+                    else if (id == 2)
+                    {
+                        eng.Next();
+                        Follow();
+                    }
+                    else ToggleWidgets();
+                });
+            };
+            FocusTimer.Finished += delegate(string id, bool rest)
+            {
+                UiRun(delegate { FocusDone(id, rest); });
+            };
+            DesktopEvents();
+
+            eng.Locked = DesktopHost.SessionLocked(); // kilitliyken başlatılmış olabilir
+            Microsoft.Win32.SystemEvents.SessionSwitch += delegate(object s, Microsoft.Win32.SessionSwitchEventArgs e)
+            {
+                if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock) eng.Locked = true;
+                else if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock) eng.Locked = false;
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += delegate
+            {
+                MonitorInfo.Forget();
+                UiRun(ScreensChanged);
+            };
+
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += delegate(object s, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+            {
+                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && set.Theme == "") UiRun(FollowTheme);
+            };
+
+            Theme.Init(set.Theme);
+            List<MonitorInfo> ms = MonitorInfo.All();
+            monitor = (ms.FirstOrDefault(delegate(MonitorInfo m) { return m.Primary; }) ?? ms.First()).Id;
+            sceneId = Current();
+
+            tray = new WF.NotifyIcon { Icon = SmallIcon(), Text = "WP MOTOR", Visible = true };
+            TrayMenu();
+            tray.MouseClick += delegate(object s, WF.MouseEventArgs e) { if (e.Button == WF.MouseButtons.Left) Show(); };
+        }
+
+        // ---- ekran başına açma kapama ----
+        void RunOn(string mon, bool on)
+        {
+            set.RunOn(mon, on);
+            ScreenSwitched();
+        }
+
+        void ShowWidgetsOn(string mon, bool on)
+        {
+            set.ShowWidgetsOn(mon, on);
+            if (on && set.WHide) { set.WHide = false; } // genel gizleme açıkken tek ekran görünmez
+            ScreenSwitched();
+        }
+
+        void ScreenSwitched()
+        {
+            Widgets.Touch();
+            eng.Nudge();
+            Later();
+            if (w == null) return;
+            mapKey = null;
+            Badges();
+            WFrames();
+            WInspect();
+            if (navs["ekran"].IsChecked == true) AyarYenile();
+        }
+
+        void ScreensChanged()
+        {
+            List<MonitorInfo> l = MonitorInfo.All();
+            if (l.Count == 0) return;
+            if (l.All(delegate(MonitorInfo m) { return m.Id != monitor; })) monitor = l[0].Id;
+            wMon = WMonitor().Id;
+            if (w == null) return;
+            WMonitors();
+            WFrames();
+            WPreview();
+            Follow();
+            if (navs["ekran"].IsChecked == true) AyarYenile();
+        }
+
+        void FocusDone(string id, bool rest)
+        {
+            WidgetCfg c = set.Widgets.FirstOrDefault(delegate(WidgetCfg q) { return q.Id == id; });
+            if (c == null) return;
+            FocusTimer.Prepare(c);
+            Widgets.Touch();
+            eng.Nudge();
+            tray.ShowBalloonTip(8000, rest ? L.T("Mola bitti") : L.T("Odak süresi bitti"),
+                rest ? L.T("Çalışmaya dönmek için sayaca tıkla.") : L.T("Mola için sayaca tıkla."), WF.ToolTipIcon.None);
+        }
+
+        /// <summary>Simge dosyasından ekranın tepsi boyuna en yakın kare; büyük kareyi küçültmekten net durur.</summary>
+        static System.Drawing.Icon SmallIcon()
+        {
+            using (Stream f = Assembly.GetExecutingAssembly().GetManifestResourceStream("wpmotor.ico"))
+                return new System.Drawing.Icon(f, WF.SystemInformation.SmallIconSize);
+        }
+
+        /// <summary>Pencereyi kurar. Kapanınca Release ile bütünüyle bırakılır; bellek geri döner.</summary>
+        void Build()
+        {
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("pencere.xaml"))
+                using (var r = new StreamReader(s)) w = (Window)XamlReader.Parse(Theme.Xaml(L.Xaml(r.ReadToEnd())));
+            Window own = w;
+            w.ShowInTaskbar = set.Taskbar;
+            F<Image>("Logo").Source = Logo(48);
+            w.Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            w.SourceInitialized += delegate
+            {
+                IntPtr h = new WindowInteropHelper(own).Handle;
+                int r = 2, d = Theme.Light ? 0 : 1;
+                Win.DwmSetWindowAttribute(h, 33, ref r, 4);
+                Win.DwmSetWindowAttribute(h, 20, ref d, 4);
+            };
+            w.Closing += delegate(object s, System.ComponentModel.CancelEventArgs e)
+            {
+                if (quitting) return;
+                Remember();
+                Later();
+                if (dirty)
+                {
+                    e.Cancel = true;
+                    own.Hide();
+                } // kaydedilmemiş kod kaybolmasın
+            };
+            w.Closed += delegate { if (!quitting && w == own) Release(); };
+            w.IsVisibleChanged += delegate { Visible(); };
+            w.StateChanged += delegate
+            {
+                if (w != own) return;
+                if (w.WindowState == WindowState.Minimized && !set.Taskbar)
+                {
+                    // Görev çubuğunda yeri olmayan pencere küçülünce tepsiye gider; açılınca kaldığı yerden sürer.
+                    w.Hide();
+                    return;
+                }
+                Frame();
+                Visible();
+            };
+            if (set.WinW >= w.MinWidth && set.WinH >= w.MinHeight)
+            {
+                w.Width = Math.Min(set.WinW, SystemParameters.WorkArea.Width);
+                w.Height = Math.Min(set.WinH, SystemParameters.WorkArea.Height);
+            }
+            if (set.WinMax)
+            {
+                w.WindowState = WindowState.Maximized;
+                Frame();
+            }
+            F<Button>("Kucult").Click += delegate { w.WindowState = WindowState.Minimized; };
+            F<Button>("Buyut").Click += delegate
+            {
+                w.WindowState = w.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            };
+            F<Button>("Kapat").Click += delegate { w.Close(); };
+            F<Button>("Duraklat").Click += delegate { TogglePause(); };
+            F<Button>("Duraklat").Content = eng.Paused ? L.T("Devam et") : L.T("Duraklat");
+            foreach (string n in new[] { "SekGaleri", "SekWidget", "SekKod", "SekAyar" })
+                F<RadioButton>(n).Checked += delegate { Page(); };
+            F<ScrollViewer>("Kaydir").SizeChanged += delegate(object s, SizeChangedEventArgs e)
+            {
+                F<UniformGrid>("Kartlar").Columns = Math.Max(2, (int)((e.NewSize.Width - 26) / 262));
+            };
+            w.DragOver += delegate(object s, DragEventArgs e)
+            {
+                e.Effects = Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            w.Drop += delegate(object s, DragEventArgs e)
+            {
+                string f = Dropped(e);
+                if (f != null) UseFile(f);
+            };
+
+            var same = F<CheckBox>("Ayni");
+            same.IsChecked = set.SameOnAll;
+            same.Click += delegate
+            {
+                set.SameOnAll = same.IsChecked == true;
+                if (set.SameOnAll) set.SetScene("*", sceneId);
+                else
+                    foreach (MonitorInfo m in MonitorInfo.All()) set.SetScene(m.Id, sceneId);
+                Changed();
+            };
+            var run = F<CheckBox>("Calistir");
+            run.Click += delegate { RunOn(monitor, run.IsChecked == true); };
+            F<Button>("Sifirla").Click += delegate
+            {
+                SceneDef d = eng.Find(sceneId);
+                if (d == null) return;
+                foreach (Param p in d.Params) set.Set(d.Id, p.Name, null);
+                Inspector();
+                Later();
+            };
+            F<Button>("KodAc").Click += delegate { OpenEditor(eng.Find(sceneId)); };
+            F<Button>("DosyaSec").Click += delegate { Pick(); };
+            sceneId = Current();
+            Editor();
+            GalleryBar();
+            WidgetPage();
+            SettingsPage();
+            Cards();
+            Inspector();
+        }
+
+        /// <summary>Büyütülmüş pencere ekranın kenarından taştığı için içerik biraz içeri alınır.</summary>
+        void Frame()
+        {
+            bool m = w.WindowState == WindowState.Maximized;
+            F<Grid>("Kok").Margin = new Thickness(m ? 7 : 0);
+            F<Button>("Buyut").Content = m ? "\uE923" : "\uE922";
+        }
+
+        void Release()
+        {
+            eng.ThumbsOn = false;
+            eng.Preview = null;
+            eng.Focus = null;
+            eng.SetDraft(null, null);
+            tick.Stop();
+            compile.Stop();
+            w = null;
+            page = null;
+            havaDurum = null;
+            wHava = null;
+            konumAc = null;
+            usage = null;
+            pvBmp = null;
+            mapKey = null;
+            editId = null;
+            editPath = null;
+            dirty = false;
+            bmp.Clear();
+            cards.Clear();
+            badges.Clear();
+            stars.Clear();
+            frames.Clear();
+            navs.Clear();
+            // Kapanış olayları bittikten sonra: görsel ağaç ve bit eşlemleri sonlandırıcılarla birlikte gider.
+            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }));
+        }
+
+        void Remember()
+        {
+            if (w == null) return;
+            set.WinMax = w.WindowState == WindowState.Maximized;
+            Rect r = w.RestoreBounds;
+            if (!r.IsEmpty && r.Width > 0)
+            {
+                set.WinW = r.Width;
+                set.WinH = r.Height;
+            }
+        }
+
+        static DispatcherTimer Timer(int ms, EventHandler h)
+        {
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            t.Tick += h;
+            return t;
+        }
+
+        void UiRun(Action a) { if (!quitting) app.Dispatcher.BeginInvoke(a); }
+        void InWindow(Action a)
+        {
+            UiRun(delegate { if (w != null) a(); });
+        }
+
+        void Show()
+        {
+            if (w == null) Build();
+            w.Show();
+            if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+            w.Activate();
+            Follow();
+        }
+
+        void Visible()
+        {
+            if (w == null) return;
+            bool seen = w.IsVisible && w.WindowState != WindowState.Minimized;
+            eng.ThumbsOn = seen && F<RadioButton>("SekAyar").IsChecked != true; // ayarlarda canlı görüntü yok
+            if (seen) tick.Start();
+            else tick.Stop();
+        }
+
+        void Quit()
+        {
+            if (dirty && MessageBox.Show(L.T("Düzenleyicide kaydedilmemiş değişiklik var. Yine de çıkılsın mı?"), "WP MOTOR",
+                MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                return;
+            quitting = true;
+            tray.Visible = false;
+            TrySave();
+            eng.Stop();
+            app.Shutdown();
+        }
+
+        void TogglePause()
+        {
+            eng.Paused = !eng.Paused;
+            string t = eng.Paused ? L.T("Devam et") : L.T("Duraklat");
+            if (w != null) F<Button>("Duraklat").Content = t;
+        }
+
+        void ToggleWidgets()
+        {
+            set.WHide = !set.WHide;
+            Widgets.Touch();
+            eng.Nudge();
+            Later();
+            if (w == null) return;
+            WFrames();
+            WInspect();
+            if (navs["ekran"].IsChecked == true) AyarYenile();
+        }
+
+        void TrySave()
+        {
+            Track();
+            try { set.Save(); }
+            catch (Exception e) { if (w != null) F<TextBlock>("Durum").Text = L.T("Ayarlar kaydedilemedi: ") + e.Message; }
+        }
+
+        void Later()
+        {
+            save.Stop();
+            save.Start();
+        }
+
+        void Changed()
+        {
+            Later();
+            Badges();
+        }
+        string Slot { get { return set.SameOnAll ? "*" : monitor; } }
+        string Current()
+        {
+            string s = set.SceneFor(Slot);
+            return eng.Find(s) != null ? s : eng.Scenes.Select(delegate(SceneDef d) { return d.Id; }).FirstOrDefault();
+        }
+
+        void Follow()
+        {
+            string c = Current();
+            bool other = c != sceneId;
+            sceneId = c;
+            if (w == null) return;
+            if (other) Inspector();
+            Badges();
+        }
+
+        void Page()
+        {
+            bool g = F<RadioButton>("SekGaleri").IsChecked == true, k = F<RadioButton>("SekKod").IsChecked == true,
+                a = F<RadioButton>("SekWidget").IsChecked == true;
+            F<Grid>("SayfaGaleri").Visibility = g ? Visibility.Visible : Visibility.Collapsed;
+            F<Grid>("SayfaKod").Visibility = k ? Visibility.Visible : Visibility.Collapsed;
+            F<Grid>("SayfaAyar").Visibility = !g && !k && !a ? Visibility.Visible : Visibility.Collapsed;
+            F<Grid>("SayfaWidget").Visibility = a ? Visibility.Visible : Visibility.Collapsed;
+            WPreview();
+            Visible();
+            if (!k) eng.SetDraft(null, null);
+            else if (F<TextBox>("Kod").Text == "") OpenEditor(eng.Find(sceneId));
+            else eng.SetDraft(editId ?? "taslak", F<TextBox>("Kod").Text);
+        }
+
+        // ---- canlı görüntüler ----
+        WriteableBitmap Bmp(string id)
+        {
+            WriteableBitmap b;
+            if (!bmp.TryGetValue(id, out b))
+            {
+                b = new WriteableBitmap(Engine.ThumbW, Engine.ThumbH, 96, 96, PixelFormats.Bgr32, null);
+                bmp[id] = b;
+            }
+            return b;
+        }
+
+        void OnThumb(string id, PixelFrame f)
+        {
+            app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+            {
+                try { if (w != null) Bmp(id).WritePixels(new Int32Rect(0, 0, f.W, f.H), f.Px, f.W * 4, 0); }
+                finally { f.Release(); }
+            }));
+        }
+
+        ImageBrush Live(string id) { return new ImageBrush(Bmp(id)) { Stretch = Stretch.UniformToFill }; }
+
+        void Cards()
+        {
+            var g = F<UniformGrid>("Kartlar");
+            g.Children.Clear();
+            cards.Clear();
+            badges.Clear();
+            stars.Clear();
+            List<SceneDef> list = eng.Scenes.Where(Matches).ToList();
+            F<TextBlock>("GaleriBos").Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (SceneDef d in list)
+            {
+                string id = d.Id;
+                var img = new Border { CornerRadius = new CornerRadius(7), Background = Live(id) };
+                var ring = new Border
+                {
+                    CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), Padding = new Thickness(2), Child = img,
+                    Margin = new Thickness(-4, -4, -4, 0)
+                };
+                ring.SizeChanged += delegate(object s, SizeChangedEventArgs e)
+                {
+                    if (e.WidthChanged) ring.Height = Math.Round(e.NewSize.Width * 9 / 16) + 3;
+                };
+                var line = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
+                var badge = new TextBlock { Foreground = Br("Vurgu"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(badge, Dock.Right);
+                line.Children.Add(badge);
+                line.Children.Add(new TextBlock { Text = d.Title, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
+                var st = new StackPanel();
+                st.Children.Add(ring);
+                st.Children.Add(line);
+                var b = new Button { Style = (Style)w.FindResource("Kart"), Content = st };
+                AutomationProperties.SetName(b, d.Title);
+                b.Click += delegate { Apply(id); };
+                var star = new Button { Style = (Style)w.FindResource("Yildiz") };
+                star.Click += delegate { Favorite(id); };
+                star.GotKeyboardFocus += delegate { star.Opacity = 1; };
+                stars[id] = star;
+                Star(id);
+                var cell = new Grid();
+                cell.Children.Add(b);
+                cell.Children.Add(star);
+                cell.MouseEnter += delegate
+                {
+                    eng.Focus = id;
+                    star.Opacity = 1;
+                };
+                cell.MouseLeave += delegate
+                {
+                    eng.Focus = sceneId;
+                    star.Opacity = set.Favs.Contains(id) ? 1 : 0;
+                };
+                g.Children.Add(cell);
+                cards[id] = ring;
+                badges[id] = badge;
+            }
+            Badges();
+        }
+
+        // ---- galeri süzgeci ----
+        string tag = "", query = "";
+        static readonly string[] TagIds = { "", "favori", "doga", "sehir", "uzay", "soyut", "etkilesimli", "oyun", "muzik", "kendi" };
+        static readonly string[] TagNames = { "Tümü", "Favoriler", "Doğa", "Şehir", "Uzay", "Soyut", "Etkileşimli", "Oyunlu", "Müzikli", "Benim" };
+
+        void GalleryBar()
+        {
+            var box = F<TextBox>("Ara");
+            box.Text = query;
+            box.TextChanged += delegate
+            {
+                query = box.Text;
+                Cards();
+            };
+            F<Border>("Suzgec").Child = Chips(TagNames, Array.IndexOf(TagIds, tag), delegate(int i)
+            {
+                tag = TagIds[i];
+                Cards();
+            });
+        }
+
+        /// <summary>Arama büyük küçük harfe ve Türkçe harflere takılmasın.</summary>
+        internal static string Plain(string s)
+        {
+            const string from = "ığüşöçîâû", to = "igusociau";
+            return new string(s.ToLower(CultureInfo.GetCultureInfo("tr-TR")).Select(delegate(char c)
+            {
+                int i = from.IndexOf(c);
+                return i < 0 ? c : to[i];
+            }).ToArray());
+        }
+        bool Matches(SceneDef d)
+        {
+            bool fits = tag == "" || (tag == "favori" ? set.Favs.Contains(d.Id) : d.Tags.Contains(tag) || tag == "kendi" && d.User);
+            string all = Plain(d.Title + " " + d.About);
+            return fits && Plain(query).Split(' ').All(delegate(string q) { return all.Contains(q); });
+        }
+
+        void Favorite(string id)
+        {
+            bool on = set.Favs.Contains(id);
+            set.Favs = on ? set.Favs.Where(delegate(string q) { return q != id; }).ToList() : new List<string>(set.Favs) { id };
+            Later();
+            if (tag == "favori") Cards();
+            else
+            {
+                Star(id);
+                stars[id].Opacity = 1;
+            }
+        }
+
+        void Star(string id)
+        {
+            Button b = stars[id];
+            bool on = set.Favs.Contains(id);
+            string t = on ? L.T("Favorilerden çıkar") : L.T("Favorilere ekle");
+            b.Content = on ? "\uE735" : "\uE734";
+            b.Foreground = on ? new SolidColorBrush(Color.FromRgb(255, 160, 107)) : Brushes.White;
+            b.Opacity = on ? 1 : 0;
+            b.ToolTip = t;
+            AutomationProperties.SetName(b, t);
+        }
+
+        void Badges()
+        {
+            if (w == null) return;
+            var ms = MonitorInfo.All();
+            foreach (var k in cards) k.Value.BorderBrush = k.Key == sceneId ? Br("Vurgu") : Brushes.Transparent;
+            foreach (var k in badges)
+            {
+                var on = new List<string>();
+                for (int i = 0; i < ms.Count; i++)
+                    if (set.SceneFor(ms[i].Id) == k.Key) on.Add(L.T("Ekran ") + (i + 1));
+                k.Value.Text = set.SameOnAll ? (set.SceneFor("*") == k.Key ? L.T("Tüm ekranlar") : "") : ms.Count == 1 ? ""
+                    : string.Join(", ", on.ToArray());
+            }
+            Map(ms);
+        }
+
+        void Apply(string id)
+        {
+            sceneId = id;
+            set.SetScene(Slot, id);
+            eng.Focus = id;
+            Changed();
+            Inspector();
+            SceneDef d = eng.Find(id);
+            if (d != null && d.FileKind == "video" && Engine.FileFor(set, d) == null) Pick();
+        }
+        string mapKey;
+        void Map(List<MonitorInfo> ms)
+        {
+            var c = F<Canvas>("Harita");
+            if (ms.Count == 0) return;
+            string key = monitor + set.SameOnAll + string.Join("|", ms.Select(delegate(MonitorInfo m)
+            {
+                return m.Id + m.R.L + "," + m.R.T + "," + m.R.W + "," + m.R.H + set.SceneFor(set.SameOnAll ? "*" : m.Id);
+            }).ToArray());
+            var run = F<CheckBox>("Calistir");
+            run.IsChecked = set.RunsOn(monitor);
+            run.Visibility = ms.Count > 1 && !set.SameOnAll ? Visibility.Visible : Visibility.Collapsed;
+            if (key == mapKey) return;
+            mapKey = key;
+            c.Children.Clear();
+            double l = ms.Min(delegate(MonitorInfo m) { return m.R.L; }), t = ms.Min(delegate(MonitorInfo m) { return m.R.T; }),
+                r = ms.Max(delegate(MonitorInfo m)
+            {
+                return m.R.R;
+            }), bt = ms.Max(delegate(MonitorInfo m) { return m.R.B; });
+            double k = Math.Min(304 / (r - l), 150 / (bt - t));
+            foreach (MonitorInfo m in ms)
+            {
+                string id = m.Id;
+                bool on = set.SameOnAll || id == monitor;
+                var b = new Border
+                {
+                    CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(2), BorderBrush = on ? Br("Vurgu") : Br("Cizgi"),
+                    Background = Live(set.SceneFor(set.SameOnAll ? "*" : id)),
+                    Width = m.R.W * k - 5, Height = m.R.H * k - 2
+                };
+                b.Child = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(200, 19, 19, 22)),
+                    CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(5), Padding = new Thickness(6, 1, 6, 2),
+                    Child = new TextBlock { Text = set.RunsOn(id) ? m.Label : m.Label + L.T(": kapalı"), FontSize = 11, Foreground = Brushes.White }
+                };
+                var btn = new Button { Style = (Style)w.FindResource("Kart"), Margin = new Thickness(0), Content = b };
+                b.Opacity = set.RunsOn(id) ? 1 : .45;
+                AutomationProperties.SetName(btn, m.Label);
+                btn.Click += delegate
+                {
+                    monitor = id;
+                    sceneId = Current();
+                    Inspector();
+                    Badges();
+                };
+                Canvas.SetLeft(btn, (m.R.L - l) * k);
+                Canvas.SetTop(btn, (m.R.T - t) * k);
+                c.Children.Add(btn);
+            }
+            c.Height = (bt - t) * k;
+            F<CheckBox>("Ayni").Visibility = ms.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---- sağ panel ----
+        void Inspector()
+        {
+            SceneDef d = eng.Find(sceneId);
+            if (d == null) return;
+            filling = true;
+            eng.Focus = sceneId;
+            F<TextBlock>("Ad").Text = d.Title;
+            F<TextBlock>("Aciklama").Text = d.About;
+            string er;
+            var et = F<TextBlock>("SahneHata");
+            bool bad = errors.TryGetValue(d.Id, out er);
+            et.Visibility = bad ? Visibility.Visible : Visibility.Collapsed;
+            if (bad) et.Text = L.T("Bu sahne derlenemedi: ") + er.Split('\n')[0];
+            F<StackPanel>("DosyaKutu").Visibility = d.FileKind != null ? Visibility.Visible : Visibility.Collapsed;
+            if (d.FileKind != null)
+            {
+                F<Button>("DosyaSec").Content = d.FileKind == "video" ? L.T("Video seç") : L.T("Fotoğraf seç");
+                string f = Engine.FileFor(set, d);
+                F<TextBlock>("DosyaAd").Text = f == null ? L.T("Dosyayı pencereye sürükleyebilirsin de.") : Path.GetFileName(f);
+            }
+            var p = F<StackPanel>("Parametreler");
+            p.Children.Clear();
+            foreach (Param q in d.Params) p.Children.Add(Row(d, q));
+            F<Button>("Sifirla").Visibility = d.Params.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            filling = false;
+        }
+
+        static string Num(double v) { return v.ToString("0.##", L.Culture); }
+        FrameworkElement Row(SceneDef d, Param q)
+        {
+            float[] v = set.Get(d.Id, q.Name) ?? q.Def;
+            var box = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            if (q.Kind == "toggle")
+            {
+                var c = new CheckBox { Content = L.T(q.Label), IsChecked = v[0] > .5 };
+                c.Click += delegate
+                {
+                    set.Set(d.Id, q.Name, new[] { c.IsChecked == true ? 1f : 0f });
+                    Later();
+                };
+                box.Children.Add(c);
+                return box;
+            }
+            if (q.Kind == "select")
+            {
+                box.Children.Add(new TextBlock { Text = L.T(q.Label), Margin = new Thickness(0, 0, 0, 7) });
+                box.Children.Add(Chips(q.Options, (int)v[0], delegate(int i)
+                {
+                    set.Set(d.Id, q.Name, new[] { (float)i });
+                    Later();
+                }));
+                return box;
+            }
+            var head = new DockPanel();
+            if (q.Kind == "color")
+            {
+                var sw = new Border
+                {
+                    Width = 46, Height = 24, CornerRadius = new CornerRadius(5), BorderBrush = Br("Cizgi"), BorderThickness = new Thickness(1),
+                    Background = Rgb(v)
+                };
+                var b = new Button { Content = sw, Padding = new Thickness(0), Background = Brushes.Transparent };
+                AutomationProperties.SetName(b, L.T(q.Label));
+                DockPanel.SetDock(b, Dock.Right);
+                head.Children.Add(b);
+                head.Children.Add(new TextBlock { Text = L.T(q.Label), VerticalAlignment = VerticalAlignment.Center });
+                b.Click += delegate
+                {
+                    float[] n = set.Get(d.Id, q.Name) ?? q.Def;
+                    using (var dlg = new WF.ColorDialog { FullOpen = true,
+                        Color = System.Drawing.Color.FromArgb((int)(n[0] * 255), (int)(n[1] * 255), (int)(n[2] * 255)) })
+                        if (dlg.ShowDialog(new Owner(w)) == WF.DialogResult.OK)
+                        {
+                            n = new[] { dlg.Color.R / 255f, dlg.Color.G / 255f, dlg.Color.B / 255f };
+                            set.Set(d.Id, q.Name, n);
+                            sw.Background = Rgb(n);
+                            Later();
+                        }
+                };
+                box.Children.Add(head);
+                return box;
+            }
+            var val = new TextBlock { Foreground = Br("Soluk"), Text = Num(v[0]) };
+            DockPanel.SetDock(val, Dock.Right);
+            head.Children.Add(val);
+            head.Children.Add(new TextBlock { Text = L.T(q.Label) });
+            var s = new Slider
+            {
+                Minimum = q.Min, Maximum = q.Max, Value = v[0], SmallChange = (q.Max - q.Min) / 50, LargeChange = (q.Max - q.Min) / 10,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            AutomationProperties.SetName(s, L.T(q.Label));
+            s.ValueChanged += delegate
+            {
+                if (filling) return;
+                val.Text = Num(s.Value);
+                set.Set(d.Id, q.Name, new[] { (float)s.Value });
+                Later();
+            };
+            box.Children.Add(head);
+            box.Children.Add(s);
+            return box;
+        }
+
+        class Owner : WF.IWin32Window
+        {
+            readonly IntPtr h;
+            public Owner(Window w) { h = new WindowInteropHelper(w).Handle; }
+            public IntPtr Handle { get { return h; } }
+        }
+
+        static Brush Rgb(float[] v) { return new SolidColorBrush(Color.FromRgb((byte)(v[0] * 255), (byte)(v[1] * 255), (byte)(v[2] * 255))); }
+        int grp;
+        WrapPanel Chips(string[] o, int sel, Action<int> f)
+        {
+            var p = new WrapPanel();
+            string g = "g" + grp++;
+            for (int i = 0; i < o.Length; i++)
+            {
+                int k = i;
+                var r = new RadioButton { Style = (Style)w.FindResource("Cip"), Content = L.T(o[i]), GroupName = g, IsChecked = i == sel };
+                r.Checked += delegate { f(k); };
+                p.Children.Add(r);
+            }
+            return p;
+        }
+
+        // ---- dosyalar ----
+        void Pick()
+        {
+            SceneDef d = eng.Find(sceneId);
+            if (d == null || d.FileKind == null) return;
+            string[] ext = d.FileKind == "video" ? Registration.Videos : Registration.Photos;
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Filter = (d.FileKind == "video" ? L.T("Videolar|") : L.T("Fotoğraflar|")) + string.Join(";", ext.Select(delegate(string e)
+                {
+                    return "*" + e;
+                }).ToArray())
+            };
+            if (dlg.ShowDialog(w) == true)
+            {
+                set.SetFile(d.Id, dlg.FileName);
+                if (d.Id == "yagmur") set.Set(d.Id, "uArka", new[] { 1f });
+                Inspector();
+                Later();
+            }
+        }
+
+        static string Dropped(DragEventArgs e)
+        {
+            var f = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (f == null || f.Length == 0) return null;
+            string x = Path.GetExtension(f[0]).ToLowerInvariant();
+            return Registration.Photos.Contains(x) || Registration.Videos.Contains(x) || x == ".glsl" ? f[0] : null;
+        }
+
+        void UseFile(string f)
+        {
+            string x = Path.GetExtension(f).ToLowerInvariant();
+            if (x == ".glsl")
+            {
+                Directory.CreateDirectory(Engine.UserDir);
+                File.Copy(f, Free(Path.GetFileNameWithoutExtension(f)));
+                eng.Refresh();
+                return;
+            }
+            string id = Registration.Videos.Contains(x) ? "video" : sceneId == "yagmur" ? "yagmur" : "foto";
+            set.SetFile(id, f);
+            if (id == "yagmur") set.Set(id, "uArka", new[] { 1f });
+            F<RadioButton>("SekGaleri").IsChecked = true;
+            Apply(id);
+        }
+
+        void Status()
+        {
+            if (w == null || !w.IsVisible) return;
+            if (usage != null) Usage();
+            var t = F<TextBlock>("Durum");
+            if (eng.Fatal != null)
+            {
+                t.Text = L.T("Motor durdu: ") + eng.Fatal;
+                return;
+            }
+            t.Text = string.Join("        ", eng.Stats.Select(delegate(ScreenStat s)
+            {
+                return s.Label + ": " + (s.State
+                    ?? L.F("{0} kare/sn, GPU {1:0.0} ms, çözünürlük {2}", Math.Round(s.Fps), s.GpuMs, L.Percent(s.Scale * 100)));
+            }) .Concat(MonitorInfo.All().Where(delegate(MonitorInfo m) { return !set.RunsOn(m.Id); }).Select(delegate(MonitorInfo m)
+            {
+                return m.Label + L.T(": kapalı");
+            })).ToArray());
+            if (havaDurum != null || wHava != null) HavaDurum();
+            if (set.Shuffle > 0 || set.DayPlan) Follow();
+        }
+    }
+}
