@@ -32,7 +32,7 @@ Turkish text in the source is the key. Wrap it as `L.T("...")` and add the Engli
 | `src/Host.cs`, `src/Masaustu.cs`, `src/Masa.cs` | Desktop window, clicks and typing on the desktop |
 | `src/Arac.cs`, `src/Cizim.cs`, `src/Yazi.cs` | Widget kinds, drawing, text sizing |
 | `src/Muzik.cs`, `src/Yakala.cs`, `src/Bolge.cs` | Now playing, window capture, finding the video |
-| `src/Oyun.cs`, `src/EngineOyun.cs`, `src/OyunPencere.cs` | Game rules, game drawing and buttons, keyboard. A scene gets a game with `// @oyun surus`, `goktasi` or `isik` |
+| `src/Oyun.cs`, `src/EngineOyun.cs` | Game rules, game drawing and buttons. A scene gets a game with `// @oyun surus`, `goktasi` or `isik` |
 | `src/Kayit.cs`, `kurulum/` | File types and default app, installer |
 | `src/Arayuz.cs`, `src/*Sayfa.cs`, `src/Tepsi.cs`, `src/pencere.xaml` | App window, settings, tray menu |
 | `araclar/simge.ps1` | Draws the logo and the icon |
@@ -40,4 +40,4 @@ Turkish text in the source is the key. Wrap it as `L.T("...")` and add the Engli
 
 ## Releases
 
-Update `AssemblyVersion` and `CHANGELOG.md`, then push a tag such as `v1.1.0`. The workflow builds, tests and publishes the zip.
+Update `AssemblyVersion` and `CHANGELOG.md`, then push a tag such as `v1.1.0`. The workflow builds, tests and publishes the installer and the zip.

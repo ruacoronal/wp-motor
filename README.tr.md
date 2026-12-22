@@ -71,7 +71,7 @@ PowerShell betik çalıştırmaya izin vermezse `powershell -ExecutionPolicy Byp
 
 ## Oynama
 
-Oyunu olan sahnelerde ekranın alt ortasında bir düğme durur; Neon Yol'da arabaya da tıklayabilirsin. WASD ya da ok tuşlarıyla oynanır, boşluk ateş eder, Esc duraklatır, bir daha Esc çıkar. Başka yere tıklayınca oyun duraklar. Düğmeleri Ayarlar > Genel'den gizleyebilirsin.
+Oyunu olan sahnelerde ekranın alt ortasında bir düğme durur; Neon Yol'da arabaya da tıklayabilirsin. WASD ya da ok tuşlarıyla oynanır, boşluk ateş eder, P duraklatır, Esc çıkar. Widget'ların görünür kalır. Başka bir pencereye geçince oyun duraklar. Düğmeleri Ayarlar > Genel'den gizleyebilirsin.
 
 ## Sahne yazma
 

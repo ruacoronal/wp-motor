@@ -599,6 +599,15 @@ namespace WpMotor
             }
         }
 
+        static void OyunTuslariTest()
+        {
+            foreach (int k in new[] { (int)'W', 'A', 'S', 'D', 'P', 0x20, 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28 })
+                True(Engine.IsGameKey(k), "tuş " + k);
+            // Oyunun kullanmadığı tuşlar masaüstünde her zamanki işini yapar.
+            foreach (int k in new[] { (int)'Q', 'E', 0x09, 0x10, 0x11, 0x12, 0x5B, 0x2E, 0x70, 0xAD, 0x400 })
+                True(!Engine.IsGameKey(k), "tuş " + k);
+        }
+
         static void SahneOyunlariTest()
         {
             foreach (SceneDef d in Scenes())

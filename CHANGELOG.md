@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1
+
+### Fixed
+- Wallpaper games did not receive the keyboard
+
+### Changed
+- Widgets stay visible and usable while a game is open
+- Esc quits the game right away; P pauses it
+
 ## 1.1.0
 
 ### Added

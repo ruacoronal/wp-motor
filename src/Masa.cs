@@ -26,7 +26,6 @@ namespace WpMotor
 
         void DesktopEvents()
         {
-            GameEvents();
             eng.EditRequested += delegate(DesktopAction a)
             {
                 UiRun(delegate { DesktopEdit(a); });

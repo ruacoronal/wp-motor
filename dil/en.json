@@ -651,15 +651,15 @@
   "Oyun çizimi derlenemedi: ": "Could not compile the game drawing: ",
   "Puan": "Score",
   "Rekor": "Best",
-  "Esc duraklatır": "Esc pauses",
   "Kaza!": "Crash!",
   "Oyun bitti": "Game over",
-  "Boşluk: devam   Esc: çıkış": "Space: resume   Esc: quit",
   "Yeni rekor: {0}": "New best: {0}",
   "Puanın {0}, rekor {1}": "You scored {0}, best is {1}",
   "Yeniden oyna": "Play again",
   "Çık": "Quit",
   "Oyunlu": "Games",
   "Duvar kağıdı oyunları": "Wallpaper games",
-  "Oyunu olan sahnelerde ekranın alt ortasında oyna düğmesi durur.": "Scenes with a game show a play button at the bottom centre of the display."
+  "Oyunu olan sahnelerde ekranın alt ortasında oyna düğmesi durur.": "Scenes with a game show a play button at the bottom centre of the display.",
+  "P duraklatır, Esc çıkar.": "P pauses, Esc quits.",
+  "Boşluk: devam, Esc: çıkış": "Space: resume, Esc: quit"
 }

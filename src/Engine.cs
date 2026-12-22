@@ -563,7 +563,7 @@ namespace WpMotor
                     else Thread.Sleep((int)(left * 1000));
                 }
             }
-            if (input != null) host.Run(input.Unhook);
+            if (input != null) host.Run(input.Stop);
             audio.Enable(false);
             GL.wglMakeCurrent(baseDc, rc);
             foreach (Target t in targets) Drop(t);
@@ -724,8 +724,7 @@ namespace WpMotor
                 t.Old = null;
             }
             Composite(0, t.Inst, t.Old, (float)Math.Min(1, t.FadeT / 1.5), W, H, false);
-            if (game == null)
-                DrawWidgets(0, t.M.Id, t.Inst, t.Old, (float)Math.Min(1, t.FadeT / 1.5), W, H, false, false);
+            DrawWidgets(0, t.M.Id, t.Inst, t.Old, (float)Math.Min(1, t.FadeT / 1.5), W, H, false, false);
             DrawGame(0, t.M.Id, d, game, sway, W, H, t.M.Bottom, false);
             if (q)
             {
@@ -1125,7 +1124,7 @@ void main(){
             GL.glBindFramebuffer(GL.FB, fbo);
             GL.glFramebufferTexture2D(GL.FB, 0x8CE0, GL.TEX2D, tex, 0);
             Composite(fbo, i, null, 1, w, h, true);
-            if (demo == null) DrawWidgets(fbo, null, i, null, 1, w, h, true, true);
+            DrawWidgets(fbo, null, i, null, 1, w, h, true, true);
             if (over.ContainsKey("oyun")) DrawGame(fbo, "", d, demo, 0, w, h, (int)(h * .955f), true);
             GL.glBindFramebuffer(GL.FB, fbo);
             using (var b = new Bitmap(w, h, PixelFormat.Format32bppRgb))

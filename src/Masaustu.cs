@@ -83,6 +83,7 @@ namespace WpMotor
         /// <summary>Masaüstü iş parçacığında saniyede 20 kez çağrılır.</summary>
         public void Tick()
         {
+            WatchKeys();
             if (pressed != null)
             {
                 if (unchecked(Environment.TickCount - downTick) > 30000) Cancel(); // bırakma olayı kaybolduysa
@@ -102,7 +103,7 @@ namespace WpMotor
                     return p.X >= q.R.L && p.X < q.R.R && p.Y >= q.R.T && p.Y < q.R.B;
                 });
                 if (m != null && set.RunsOn(m.Id)) g = eng.GameHit(m, p.X - m.R.L, p.Y - m.R.T);
-                if (g == null && clicks && m != null && set.RunsOn(m.Id) && set.WidgetsOn(m.Id) && !eng.GameOn(m.Id))
+                if (g == null && clicks && m != null && set.RunsOn(m.Id) && set.WidgetsOn(m.Id))
                     eng.HitAt(m, p.X - m.R.L, p.Y - m.R.T, out c, out h);
             }
             bool moved = p.X != last.X || p.Y != last.Y;
@@ -125,11 +126,78 @@ namespace WpMotor
             else if (!any && gameDown == null) Unhook();
         }
 
+        // ---- oyun tuşları ----
+        const int KeyboardLl = 13, StartGrace = 1500;
+        IntPtr keyHook;
+        HookProc keyProc;
+        int started;
+        readonly HashSet<int> held = new HashSet<int>();
+
+        /// <summary>Öndeki pencere masaüstü mü? Testlerde değiştirilir.</summary>
+        internal Func<bool> DesktopInFront = delegate
+        {
+            string s = Win.ClassOf(Win.GetForegroundWindow());
+            return s == "Progman" || s == "WorkerW";
+        };
+
+        /// <summary>Tuşlar yalnızca oyun açıkken ve masaüstü öndeyken dinlenir; öne başka pencere geçince oyun duraklar.</summary>
+        internal void WatchKeys()
+        {
+            bool open = eng.GameOpen, front = open && DesktopInFront();
+            if (open && !front && unchecked(Environment.TickCount - started) > StartGrace) eng.PauseGame();
+            if (front && keyHook == IntPtr.Zero)
+            {
+                if (keyProc == null) keyProc = OnKey;
+                keyHook = SetWindowsHookEx(KeyboardLl, keyProc, Win.GetModuleHandle(null), 0);
+            }
+            else if (!front && held.Count == 0) UnhookKeys();
+            if (!front && held.Count > 0 && !held.Any(delegate(int k) { return (Win.GetAsyncKeyState(k) & 0x8000) != 0; }))
+                held.Clear();
+        }
+
+        void UnhookKeys()
+        {
+            if (keyHook == IntPtr.Zero) return;
+            UnhookWindowsHookEx(keyHook);
+            keyHook = IntPtr.Zero;
+        }
+
+        IntPtr OnKey(int code, IntPtr msg, IntPtr data)
+        {
+            if (code >= 0 && Key(Marshal.ReadInt32(data), (int)msg == 0x100 || (int)msg == 0x104)) return new IntPtr(1);
+            return CallNextHookEx(keyHook, code, msg, data);
+        }
+
+        static bool Pressed(int key) { return (Win.GetAsyncKeyState(key) & 0x8000) != 0; }
+
+        /// <summary>Tuş oyuna aitse true döner; masaüstü onu simge seçmek için kullanmaz.</summary>
+        internal bool Key(int key, bool down)
+        {
+            if (!down)
+            {
+                if (!held.Remove(key)) return false;
+                eng.GameKey(key, false);
+                return true;
+            }
+            if (held.Contains(key)) return true; // basılı tutulan tuşun tekrarı
+            if (!eng.GameOpen || !Engine.IsGameKey(key) || !DesktopInFront()) return false;
+            if (Pressed(0x11) || Pressed(0x12) || Pressed(0x5B) || Pressed(0x5C)) return false; // Ctrl, Alt, Windows kısayolları
+            held.Add(key);
+            eng.GameKey(key, true);
+            return true;
+        }
+
         public void Unhook()
         {
             if (hook == IntPtr.Zero) return;
             UnhookWindowsHookEx(hook);
             hook = IntPtr.Zero;
+        }
+
+        public void Stop()
+        {
+            Unhook();
+            UnhookKeys();
         }
 
         void Cancel()
@@ -196,7 +264,8 @@ namespace WpMotor
                     if (game != null && !onIcon && mon != null && IsDesktop(p))
                     {
                         gameDown = eng.GameHit(mon, p.X - mon.R.L, p.Y - mon.R.T);
-                        if (gameDown != null) return true;
+                        // Yutulmaz: masaüstü de tıklanmış olur ve Windows onu kendiliğinden öne alır, tuşlar oyuna gelir.
+                        if (gameDown != null) return false;
                     }
                     if (over == null || onIcon || mon == null || !IsDesktop(p)) return false;
                     if (!eng.HitAt(mon, p.X - mon.R.L, p.Y - mon.R.T, out c, out h)) return false;
@@ -230,8 +299,11 @@ namespace WpMotor
                         MonitorInfo on = mon;
                         gameDown = null;
                         if (on != null && eng.GameHit(on, p.X - on.R.L, p.Y - on.R.T) == act)
+                        {
+                            started = Environment.TickCount;
                             ThreadPool.QueueUserWorkItem(delegate { eng.GameClick(act, on); });
-                        return true;
+                        }
+                        return false;
                     }
                     if (pressed == null) return false;
                     WidgetCfg up = pressed;

@@ -34,10 +34,6 @@ namespace WpMotor
         /// <summary>İmlecin altındaki oyun düğmesi: "ekran|eylem".</summary>
         internal volatile string GameHot;
 
-        /// <summary>Oyun başladı ya da sürüyor; arayüz klavyeyi oyuna vermeli.</summary>
-        public event Action<MonitorInfo> GameFocus;
-        public event Action GameClosed;
-
         Play PlayOn(string mon)
         {
             Play p = play;
@@ -54,8 +50,7 @@ namespace WpMotor
 
         internal bool HasGames { get { return !gameButtons.IsEmpty; } }
 
-        /// <summary>Ekranda oyun açıkken altındaki widget'lar gizlidir, tıklanamaz.</summary>
-        internal bool GameOn(string mon) { return PlayOn(mon) != null; }
+        internal bool GameOpen { get { return play != null; } }
 
         internal void GameClick(string act, MonitorInfo m)
         {
@@ -77,8 +72,6 @@ namespace WpMotor
                 play = new Play { G = g, Mon = m.Id, Best = best };
             }
             Nudge();
-            Action<MonitorInfo> e = GameFocus;
-            if (e != null) e(m);
         }
 
         void CloseGame()
@@ -86,11 +79,9 @@ namespace WpMotor
             if (play == null) return;
             play = null;
             Nudge();
-            Action e = GameClosed;
-            if (e != null) e();
         }
 
-        /// <summary>Klavye başka bir pencereye geçti.</summary>
+        /// <summary>Öne başka bir pencere geçti.</summary>
         public void PauseGame()
         {
             Play p = play;
@@ -99,8 +90,10 @@ namespace WpMotor
             if (!p.G.Over) p.Paused = true;
         }
 
-        /// <summary>Oyun penceresine gelen tuş (Windows sanal tuş kodu).</summary>
-        public void GameKey(int key, bool down)
+        /// <summary>Oyunun kullandığı tuşlar (Windows sanal tuş kodu); ötekilere hiç bakılmaz.</summary>
+        internal static bool IsGameKey(int key) { return key < 256 && "WASDP\u0025\u0026\u0027\u0028\u0020\u000D\u001B".IndexOf((char)key) >= 0; }
+
+        internal void GameKey(int key, bool down)
         {
             Play p = play;
             if (p == null) return;
@@ -116,21 +109,17 @@ namespace WpMotor
                 case 'S':
                 case 0x28: g.Down = down; return;
                 case 0x20: g.Fire = down; break;
-                case 0x0D:
-                case 0x1B:
-                case 'P': break;
-                default: return;
             }
             if (!down) return;
-            bool esc = key == 0x1B;
-            if (g.Over && g.OverAge < .8f && !esc) return; // çarpma anında basılan tuş oyunu hemen başlatmasın
-            if (g.Over || p.Paused)
+            if (key == 0x1B) CloseGame();
+            else if (g.Over)
             {
+                if (g.OverAge < .8f) return; // çarpma anında basılan tuş oyunu hemen başlatmasın
                 MonitorInfo m = MonitorInfo.All().FirstOrDefault(delegate(MonitorInfo q) { return q.Id == p.Mon; });
-                if (esc || m == null) CloseGame();
-                else GameClick(g.Over ? "oyna" : "surdur", m);
+                if (m != null) GameClick("oyna", m);
             }
-            else if (esc || key == 'P')
+            else if (p.Paused) p.Paused = false;
+            else if (key == 'P')
             {
                 g.Release();
                 p.Paused = true;
@@ -247,7 +236,7 @@ namespace WpMotor
             new[] { 1.4f, 1.4f, 0 }, new[] { 1.6f, 2.6f, 0 }, new[] { 1.5f, 1.5f, 0 }, new[] { 4f, 4f, 0 }, new[] { 3.2f, 3.2f, 0 },
             new[] { 3f, 3f, 0 }
         };
-        const int Dim = 10, Picture = 11;
+        const int Picture = 11;
 
         void Quad(int kind, float x, float y, float w, float h, int H, bool flip)
         {
@@ -309,7 +298,7 @@ namespace WpMotor
             if (p == null)
             {
                 l.Add(new GameButton { Act = "oyna", Text = "\uE7FC " + Game.Title(d.Game) });
-                PlaceButtons(l, mon, W, H, bottom, u, true);
+                PlaceButtons(l, mon, W, H, bottom, u);
             }
             else PlayScreen(l, mon, p, W, H, bottom, u, flip);
 
@@ -340,50 +329,67 @@ namespace WpMotor
         {
             Game g = p.G;
             bool stop = p.Paused || g.Over && g.OverAge > .8f;
-            if (stop)
-            {
-                GL.glUniform4f(GLoc("uCol"), 0, 0, 0, .52f);
-                Quad(Dim, 0, 0, W, H, H, flip);
-            }
             string side = g.SideValue, score = ((int)g.Score).ToString("N0", L.Culture),
                 best = Math.Max(p.Best, (int)g.Score).ToString("N0", L.Culture);
             Plate hud = Written("gosterge" + mon, u + score + "|" + side + "|" + best, delegate
             {
                 return Hud(new[] { g.Side, L.T("Puan"), L.T("Rekor") }, new[] { side, score, best }, u);
             });
-            float top = H * .055f;
-            DrawPlate(hud, (W - hud.W) / 2f, top, 1, H, flip);
+            PointF at = FreeSpot(mon, hud.W, hud.H, W, H, H * .04f);
+            DrawPlate(hud, at.X, at.Y, 1, H, flip);
             if (!stop)
             {
                 if (g.ToastAge < 1.4f)
                 {
-                    Plate toast = Written("bonus" + mon, u + g.Toast, delegate { return Words(new[] { g.Toast }, 30, 0, u); });
+                    Plate toast = Written("bonus" + mon, u + g.Toast, delegate { return Words(new[] { g.Toast }, 30, 0, u, false); });
                     float rise = (18 - 14 * Math.Min(1, g.ToastAge * 5)) * u;
-                    DrawPlate(toast, (W - toast.W) / 2f, top + hud.H + rise, Math.Min(1, (1.4f - g.ToastAge) * 3), H, flip);
+                    DrawPlate(toast, at.X + (hud.W - toast.W) / 2f, at.Y + hud.H + rise, Math.Min(1, (1.4f - g.ToastAge) * 3), H, flip);
                 }
                 if (g.Age < 6)
                 {
                     Plate hint = Written("ipucu" + mon, u + g.Id, delegate
                     {
-                        return Words(new[] { g.Hint, L.T("Esc duraklatır") }, 17, 15, u);
+                        return Words(Wrap(g.Hint, 16 * u, 360 * u).Concat(new[] { L.T("P duraklatır, Esc çıkar.") }).ToArray(), 16, 16, u, true);
                     });
-                    DrawPlate(hint, (W - hint.W) / 2f, top + hud.H + 64 * u, Math.Min(1, (6 - g.Age) * 2), H, flip);
+                    PointF h = FreeSpot(mon, hint.W, hint.H, W, H, at.Y + hud.H + 60 * u);
+                    DrawPlate(hint, h.X, h.Y, Math.Min(1, (6 - g.Age) * 2), H, flip);
                 }
                 return;
             }
             string head = p.Paused ? L.T("Duraklatıldı") : g.Id == "surus" ? L.T("Kaza!") : L.T("Oyun bitti");
-            string line = p.Paused ? L.T("Boşluk: devam   Esc: çıkış") : p.Record ? L.F("Yeni rekor: {0}", score)
+            string line = p.Paused ? L.T("Boşluk: devam, Esc: çıkış") : p.Record ? L.F("Yeni rekor: {0}", score)
                 : L.F("Puanın {0}, rekor {1}", score, best);
-            Plate end = Written("sonuc" + mon, u + head + line, delegate { return Words(new[] { head, line }, 54, 20, u); });
+            Plate end = Written("sonuc" + mon, u + head + line, delegate { return Words(new[] { head, line }, 54, 20, u, true); });
             DrawPlate(end, (W - end.W) / 2f, H * .40f - end.H / 2f, 1, H, flip);
             l.Add(p.Paused ? new GameButton { Act = "surdur", Text = "\uE768 " + L.T("Devam et") }
                 : new GameButton { Act = "oyna", Text = "\uE72C " + L.T("Yeniden oyna") });
             l.Add(new GameButton { Act = "cik", Text = "\uE711 " + L.T("Çık") });
-            PlaceButtons(l, mon, W, H, bottom, u, false);
+            PlaceButtons(l, mon, W, H, bottom, u);
+        }
+
+        /// <summary>Ekrandaki widget'ların kapladığı yerler.</summary>
+        List<RectangleF> Areas(string mon, int W, int H)
+        {
+            return Shown(mon).Select(delegate(WidgetCfg c) { return Widgets.Place(c, W, H); }).ToList();
+        }
+
+        /// <summary>Verilen yükseklikte, ortaya en yakın ve widget'lara binmeyen yer; yoksa orta.</summary>
+        PointF FreeSpot(string mon, int w, int h, int W, int H, float top)
+        {
+            List<RectangleF> busy = Areas(mon, W, H);
+            float mid = (W - w) / 2f;
+            for (int k = 0; k <= 24; k++)
+            {
+                // 0, sağ, sol, daha sağ, daha sol...
+                float x = mid + (k + 1) / 2 * (k % 2 == 1 ? 1 : -1) * W * .02f;
+                var r = new RectangleF(x, top, w, h);
+                if (!busy.Any(delegate(RectangleF q) { return q.IntersectsWith(r); })) return new PointF(x, top);
+            }
+            return new PointF(mid, top);
         }
 
         /// <summary>Düğmeleri alt ortaya dizer; orada widget varsa onun üstüne çıkar.</summary>
-        void PlaceButtons(List<GameButton> l, string mon, int W, int H, int bottom, float u, bool avoid)
+        void PlaceButtons(List<GameButton> l, string mon, int W, int H, int bottom, float u)
         {
             float gap = 12 * u, all = -gap, h = 0;
             foreach (GameButton b in l)
@@ -394,13 +400,9 @@ namespace WpMotor
                 h = s.Height;
             }
             float x = (float)Math.Round((W - all) / 2), y = (float)Math.Round(bottom - h - 16 * u);
-            if (avoid)
-                foreach (RectangleF r in Shown(mon).Select(delegate(WidgetCfg c) { return Widgets.Place(c, W, H);
-                    }) .OrderByDescending(delegate(RectangleF q)
-                {
-                    return q.Bottom;
-                })) if (r.Left < x + all && r.Right > x && r.Top < y + h && r.Bottom > y
-                    && r.Top - h - 12 * u > H * .5f) y = (float)Math.Round(r.Top - h - 12 * u);
+            foreach (RectangleF r in Areas(mon, W, H).OrderByDescending(delegate(RectangleF q) { return q.Bottom; }))
+                if (r.Left < x + all && r.Right > x && r.Top < y + h && r.Bottom > y && r.Top - h - 12 * u > H * .5f)
+                    y = (float)Math.Round(r.Top - h - 12 * u);
             foreach (GameButton b in l)
             {
                 b.R = new RectangleF(x, y, b.R.Width, b.R.Height);
@@ -477,7 +479,7 @@ namespace WpMotor
 
         static Bitmap Hud(string[] names, string[] values, float u)
         {
-            float col = 170 * u;
+            float col = 128 * u;
             var b = new Bitmap((int)(col * 3), (int)(74 * u), PixelFormat.Format32bppPArgb);
             using (Graphics g = Canvas(b))
             {
@@ -493,20 +495,42 @@ namespace WpMotor
             return b;
         }
 
-        /// <summary>Ortalanmış, gölgeli yazı; ilk satır büyük.</summary>
-        static Bitmap Words(string[] lines, float first, float rest, float u)
+        /// <summary>Metni verilen genişliğe sığan satırlara böler.</summary>
+        static List<string> Wrap(string s, float px, float width)
         {
-            float w = 0, h = 12 * u;
+            var l = new List<string>();
+            string row = "";
+            foreach (string word in s.Split(' '))
+            {
+                string next = row == "" ? word : row + " " + word;
+                if (row != "" && Wide(next, px) > width)
+                {
+                    l.Add(row);
+                    next = word;
+                }
+                row = next;
+            }
+            l.Add(row);
+            return l;
+        }
+
+        /// <summary>Ortalanmış, gölgeli yazı; ilk satır büyük. panel: koyu zemin.</summary>
+        static Bitmap Words(string[] lines, float first, float rest, float u, bool panel)
+        {
+            float pad = (panel ? 18 : 4) * u, w = 0, h = 2 * pad + 4 * u;
             for (int i = 0; i < lines.Length; i++)
             {
                 float px = (i == 0 ? first : rest) * u;
                 w = Math.Max(w, Wide(lines[i], px));
                 h += px * 1.4f;
             }
-            var b = new Bitmap((int)(w + 24 * u), (int)h, PixelFormat.Format32bppPArgb);
+            var b = new Bitmap((int)(w + 2 * pad + 32 * u), (int)h, PixelFormat.Format32bppPArgb);
             using (Graphics g = Canvas(b))
             {
-                float y = 4 * u;
+                float y = pad;
+                if (panel)
+                    Pill(g, new RectangleF(u, u, b.Width - 2 * u, b.Height - 2 * u), 22 * u, Color.FromArgb(178, 14, 12, 22),
+                        Color.FromArgb(46, 255, 255, 255), u);
                 for (int i = 0; i < lines.Length; i++)
                 {
                     float px = (i == 0 ? first : rest) * u, x = (b.Width - Wide(lines[i], px)) / 2;
@@ -566,7 +590,6 @@ void rock(vec2 p){
 void main(){
   vec2 q=(gl_FragCoord.xy-uV.xy)/uV.zw; if(uFlip>.5) q.y=1.-q.y;
   if(uKind==11){ o=texture(uTex,vec2(q.x,1.-q.y))*uCol.a; return; }
-  if(uKind==10){ o=vec4(0.,0.,0.,uCol.a); return; }
   vec2 n=q*2.-1., p=n*uBox.xy+vec2(0.,uBox.z); float l=length(p), t=uEx.w, s=uEx.z; vec3 k=uCol.rgb;
   if(uKind<2) car(p,uKind==0); else if(uKind==2) truck(p); else if(uKind==3) ship(p); else if(uKind==4) rock(p);
   else if(uKind==5){ float d=length(vec2(p.x,max(abs(p.y)-1.,0.))); over(vec3(1.),E(d-.16)); glow(k*exp(-d*3.6)*.9); }

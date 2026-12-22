@@ -71,7 +71,7 @@ If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -F
 
 ## Play
 
-Scenes with a game show a button at the bottom center of the display; on Neon Road you can also click the car. Use WASD or the arrow keys, Space to fire, Esc to pause and Esc again to quit. The game pauses when you click elsewhere. You can hide the buttons under Settings > General.
+Scenes with a game show a button at the bottom center of the display; on Neon Road you can also click the car. Use WASD or the arrow keys, Space to fire, P to pause and Esc to quit. Your widgets stay visible. The game pauses when you switch to another window. You can hide the buttons under Settings > General.
 
 ## Write a scene
 
