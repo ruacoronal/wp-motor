@@ -19,6 +19,9 @@ namespace WpMotor
         {
             if (a.Length == 3 && a[0] == "--dene") return Trial.Child(a[1], a[2]); // sahne denemesi kendi sürecini açar
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            // Beklenen metinlerde ondalık ayracı virgül; İngilizce Windows'ta (GitHub) da aynı sonuç çıksın.
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Threading.Thread.CurrentThread.CurrentCulture =
+                System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
             root = a.Length > 0 ? a[0] : Directory.GetCurrentDirectory();
             Settings.Root = Path.Combine(Path.GetTempPath(), "wpmotor-test-" + Guid.NewGuid().ToString("N"));
             int bad = 0, all = 0;
