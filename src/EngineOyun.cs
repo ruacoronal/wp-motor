@@ -45,7 +45,28 @@ namespace WpMotor
             List<GameButton> l;
             if (!gameButtons.TryGetValue(m.Id, out l)) return null;
             GameButton b = l.FirstOrDefault(delegate(GameButton q) { return q.R.Contains(x, y); });
-            return b != null ? b.Act : null;
+            if (b != null) return b.Act;
+            Play p = PlayOn(m.Id);
+            if (p == null || p.Paused || p.G.Over || !p.G.Mouse) return null;
+            PointF at = Local(m, x, y);
+            WidgetCfg c;
+            Hit h;
+            return p.G.Wants(at.X, at.Y) && !(set.WidgetsOn(m.Id) && !set.WHide && HitAt(m, x, y, out c, out h)) ? Board : null;
+        }
+
+        /// <summary>Düğme değil, oyun alanının kendisi.</summary>
+        internal const string Board = "tahta";
+
+        static PointF Local(MonitorInfo m, float x, float y) { return new PointF((x - m.R.W / 2f) / m.R.H, .5f - y / m.R.H); }
+
+        /// <summary>Oyun alanına basıldı; kancayı bekletmez.</summary>
+        internal void GameTouch(MonitorInfo m, float x, float y, bool right)
+        {
+            Play p = PlayOn(m.Id);
+            if (p == null || p.Paused) return;
+            PointF at = Local(m, x, y);
+            p.G.Click(at.X, at.Y, right);
+            Nudge();
         }
 
         internal bool HasGames { get { return !gameButtons.IsEmpty; } }
@@ -64,8 +85,10 @@ namespace WpMotor
             else
             {
                 SceneDef d = Find(set.SceneFor(set.SameOnAll ? "*" : m.Id));
-                Game g = d != null && d.Game != null ? Game.New(d.Game, Environment.TickCount) : null;
-                if (g == null) return;
+                // "oyna:ad" düğmesi oyunu seçer; "oyna" süren oyunu baştan başlatır.
+                string id = act.StartsWith("oyna:") ? act.Substring(5) : p != null ? p.G.Id : null;
+                if (d == null || id == null || !d.Games.Contains(id)) return;
+                Game g = Game.New(id, Environment.TickCount);
                 g.Aspect = m.R.W / (float)m.R.H;
                 int best;
                 set.Scores.TryGetValue(g.Id, out best);
@@ -103,12 +126,21 @@ namespace WpMotor
                 case 'A':
                 case 0x25: g.Left = down; return;
                 case 'W':
-                case 0x26: g.Up = down; return;
+                case 0x26:
+                    g.Up = down;
+                    if (down && !p.Paused && !(g is Moles)) g.Tap();
+                    return;
                 case 'D':
                 case 0x27: g.Right = down; return;
                 case 'S':
                 case 0x28: g.Down = down; return;
-                case 0x20: g.Fire = down; break;
+                case 0x20:
+                    g.Fire = down;
+                    if (down && !p.Paused) g.Tap();
+                    break;
+                case 0x0D:
+                    if (down && !p.Paused) g.TapMark();
+                    break;
             }
             if (!down) return;
             if (key == 0x1B) CloseGame();
@@ -167,9 +199,10 @@ namespace WpMotor
         /// <summary>Deneme çizimi için oyun: oyun=1 yalnızca düğme, 2 oynarken, 3 bitmiş, 4 duraklatılmış; oyunsn kaç saniye oynandığı.</summary>
         static Play Demo(SceneDef d, Dictionary<string, float> over, float aspect)
         {
-            float mode, sec;
-            if (d.Game == null || !over.TryGetValue("oyun", out mode) || mode < 2) return null;
-            Game g = Game.New(d.Game, 7);
+            float mode, sec, which;
+            if (d.Games.Count == 0 || !over.TryGetValue("oyun", out mode) || mode < 2) return null;
+            over.TryGetValue("oyunno", out which);
+            Game g = Game.New(d.Games[Math.Min((int)which, d.Games.Count - 1)], 7);
             g.Aspect = aspect;
             if (!over.TryGetValue("oyunsn", out sec)) sec = 14;
             for (float t = 0; t < sec && !g.Over; t += 1 / 60f)
@@ -240,7 +273,8 @@ namespace WpMotor
         {
             new[] { 1.05f, .85f, .40f }, new[] { 1.05f, .85f, .40f }, new[] { 1.05f, 1.05f, .62f }, new[] { 2.2f, 2.4f, -.4f },
             new[] { 1.4f, 1.4f, 0 }, new[] { 1.6f, 2.6f, 0 }, new[] { 1.5f, 1.5f, 0 }, new[] { 4f, 4f, 0 }, new[] { 3.2f, 3.2f, 0 },
-            new[] { 3f, 3f, 0 }, new[] { 1.9f, 1.2f, 0 }, new[] { 2.1f, 1.7f, -.1f }, new[] { 3f, 3f, 0 }
+            new[] { 3f, 3f, 0 }, new[] { 1.9f, 1.2f, 0 }, new[] { 2.1f, 1.7f, -.1f }, new[] { 3f, 3f, 0 },
+            new[] { 1f, 1f, 0 }, new[] { 1.7f, 1.6f, 0 }, new[] { 1f, 1f, 0 }, new[] { 3f, 3f, 0 }, new[] { 2.1f, 2.1f, 0 }, new[] { 2f, 2f, 0 }
         };
         const int Picture = 20;
 
@@ -256,6 +290,11 @@ namespace WpMotor
 
         void DrawThing(Thing t, int W, int H, bool flip)
         {
+            if (t.W > 0)
+            {
+                DrawSized(t, W, H, flip);
+                return;
+            }
             float[] b = Boxes[t.Kind];
             float s = t.S * H, cx = W / 2f + t.X * H, cy = H / 2f + (t.Y + b[2] * t.S) * H;
             if (cx + b[0] * s < 0 || cx - b[0] * s > W || cy + b[1] * s < 0 || cy - b[1] * s > H) return;
@@ -264,6 +303,27 @@ namespace WpMotor
             GL.glUniform4f(GLoc("uEx"), t.A, t.E, t.Seed, (float)(now % 3600));
             Quad(t.Kind, cx - b[0] * s, cy - b[1] * s, 2 * b[0] * s, 2 * b[1] * s, H, flip);
         }
+
+        /// <summary>Eni ve boyu oyundan gelen parça: bambu ya da piksel resim. Kenarları piksele oturur ki yan yana karolar arasında çizgi kalmasın.</summary>
+        void DrawSized(Thing t, int W, int H, bool flip)
+        {
+            float x0 = (float)Math.Round(W / 2f + (t.X - t.W / 2) * H), x1 = (float)Math.Round(W / 2f + (t.X + t.W / 2) * H);
+            float y0 = (float)Math.Round(H / 2f + (t.Y - t.H / 2) * H), y1 = (float)Math.Round(H / 2f + (t.Y + t.H / 2) * H);
+            if (x1 <= 0 || x0 >= W || y1 <= 0 || y0 >= H || x1 <= x0 || y1 <= y0) return;
+            GL.glUniform4f(GLoc("uBox"), t.W / t.H, 1, 0, 1 / (t.H * H));
+            GL.glUniform4f(GLoc("uCol"), t.Tint.R / 255f, t.Tint.G / 255f, t.Tint.B / 255f, t.Alpha);
+            GL.glUniform4f(GLoc("uEx"), t.A, t.E, t.Seed, (float)(now % 3600));
+            if (t.Kind == Thing.Sprite)
+            {
+                Plate atlas = Written("resimler", "1", Pixels.Atlas);
+                GL.Bind(0, atlas.Tex);
+                // Geniş zeminlerde resim yan yana yinelenir.
+                GL.glUniform4f(GLoc("uCell"), t.Cell % Pixels.Row, t.Cell / Pixels.Row, Repeat(t.W, t.S), Repeat(t.H, t.S));
+            }
+            Quad(t.Kind, x0, y0, x1 - x0, y1 - y0, H, flip);
+        }
+
+        static float Repeat(float size, float tile) { return size < tile * 1.5f ? 1 : (float)Math.Round(size / tile); }
 
         void DrawPlate(Plate p, float x, float top, float alpha, int H, bool flip)
         {
@@ -276,7 +336,7 @@ namespace WpMotor
         void DrawGame(uint fbo, string mon, SceneDef d, Play p, float sway, int W, int H, int bottom, bool flip)
         {
             List<GameButton> old;
-            if (d.Game == null || !set.Games && p == null)
+            if (d.Games.Count == 0 || !set.Games && p == null)
             {
                 gameButtons.TryRemove(mon, out old);
                 return;
@@ -296,14 +356,27 @@ namespace WpMotor
             GL.glUniform1f(GLoc("uFlip"), flip ? 1 : 0);
 
             things.Clear();
+            bool road = d.Games[0] == "surus";
             if (p != null) p.G.Draw(things);
-            else if (d.Game == "surus") things.Add(Drive.Idle(now, sway));
+            else if (road) things.Add(Drive.Idle(now, sway));
+            if (p != null && p.G.BackKey != null)
+            {
+                Game g = p.G;
+                RectangleF r = g.Back;
+                Plate back = Written("tahta" + mon, H + g.BackKey, delegate
+                {
+                    var b = new Bitmap((int)Math.Ceiling(r.Width * H), (int)Math.Ceiling(r.Height * H), PixelFormat.Format32bppPArgb);
+                    using (Graphics q = Canvas(b)) g.PaintBack(q, H);
+                    return b;
+                });
+                DrawPlate(back, W / 2f + r.X * H, H / 2f - r.Y * H, 1, H, flip);
+            }
             foreach (Thing t in things) DrawThing(t, W, H, flip);
 
             var l = new List<GameButton>();
             if (p == null)
             {
-                l.Add(new GameButton { Act = "oyna", Text = "\uE7FC " + Game.Title(d.Game) });
+                foreach (string id in d.Games) l.Add(new GameButton { Act = "oyna:" + id, Text = "\uE7FC " + Game.Title(id) });
                 PlaceButtons(l, mon, W, H, bottom, u);
             }
             else PlayScreen(l, mon, p, W, H, bottom, u, flip);
@@ -316,12 +389,12 @@ namespace WpMotor
                 Plate q = Written("dugme" + mon + b.Act, u + text + on, delegate { return Button(text, on, u); });
                 DrawPlate(q, b.R.X, b.R.Y, 1, H, flip);
             }
-            if (p == null && d.Game == "surus")
+            if (p == null && road)
             {
                 // Yolda giden arabanın kendisi de başlatır.
                 Thing c = things[0];
                 float s = c.S * H;
-                l.Add(new GameButton { Act = "oyna",
+                l.Add(new GameButton { Act = "oyna:surus",
                     R = new RectangleF(W / 2f + c.X * H - s * .55f, H / 2f - c.Y * H - s * .75f, s * 1.1f, s * .85f) });
             }
             gameButtons[mon] = l;
@@ -357,7 +430,10 @@ namespace WpMotor
                     {
                         return Words(Wrap(g.Hint, 16 * u, 360 * u).Concat(new[] { L.T("P duraklatır, Esc çıkar.") }).ToArray(), 16, 16, u, true);
                     });
-                    PointF h = FreeSpot(mon, hint.W, hint.H, W, H, at.Y + hud.H + 60 * u);
+                    // Tahtalı oyunda ipucu tahtayı örtmesin diye yanına yazılır.
+                    float beside = W / 2f + g.Back.Right * H + 20 * u;
+                    PointF h = g.Back.Width > 0 && beside + hint.W < W ? new PointF(beside, H * .30f)
+                        : FreeSpot(mon, hint.W, hint.H, W, H, at.Y + hud.H + 60 * u);
                     DrawPlate(hint, h.X, h.Y, Math.Min(1, (6 - g.Age) * 2), H, flip);
                 }
                 return;
@@ -552,7 +628,7 @@ namespace WpMotor
         // uV: çizim kutusu (piksel)  uBox: yarı en, yarı boy, merkez yüksekliği, bir pikselin yerel boyu
         // uCol: renk ve saydamlık    uEx: açı, türe özel değer, tohum, saat
         const string GameFs = @"#version 330 core
-uniform sampler2D uTex; uniform vec4 uV,uBox,uCol,uEx; uniform int uKind; uniform float uFlip; out vec4 o;
+uniform sampler2D uTex; uniform vec4 uV,uBox,uCol,uEx,uCell; uniform int uKind; uniform float uFlip; out vec4 o;
 vec4 C=vec4(0.); void over(vec3 c,float a){ C=vec4(C.rgb*(1.-a)+c*a,C.a*(1.-a)+a); }
 void glow(vec3 c){ C.rgb+=c; }
 float E(float d){ return smoothstep(.8,-.8,d/uBox.w); }
@@ -609,9 +685,29 @@ void storm(vec2 p){
   vec3 k=uCol.rgb; float s=uEx.z; p.y*=1.25; vec2 o_=vec2(.10,-.16); for(int i=0;i<2;i++){ vec2 q=i==0?p-o_:p; float d=length(q-vec2(0.,.12))-.80; d=min(d,length(q-vec2(.86,-.18+.08*sin(s)))-.52); d=min(d,length(q+vec2(.84,.16+.08*cos(s)))-.55); d=min(d,length(q-vec2(.42,.40))-.46); d=max(d,-q.y-.58);
     if(i==0) over(vec3(.06,.03,.12),.34*smoothstep(.22,-.08,d)); else { over(mix(k*.62,k*1.25,smoothstep(-.6,.9,q.y)),E(d)); over(k*1.65,E(abs(d+.045)-.018)*step(-.40,q.y)*.55); } }
   float fl=step(.90,fract(uEx.w*.55+s)); vec2 b=p-vec2(.05,-.92); float zx=b.y>.08?-.10-(b.y-.40)*.75:b.y>-.08?.14-(.08-b.y)*2.2:.0+(b.y+.42)*-.62-.0; float z=max(abs(b.x-zx*.8)-.085*smoothstep(-.48,.05,b.y)-.012,abs(b.y)-.42); over(vec3(1.,.88,.42),E(z)*(.55+.45*fl)); glow(vec3(1.,.8,.4)*exp(-max(z,0.)*9.)*.35*fl); }
+void bamboo(vec2 p){ // uBox.x yarı en, boy 1; uEx.y 1 ise yukarıdan sarkar
+  float w=uBox.x*.5264, e=uEx.y>.5?p.y+1.:1.-p.y, x=p.x/w, s=uEx.z; vec3 k=uCol.rgb;
+  float seg=w*3.1, f=fract((e+w*.2)/seg), id=floor((e+w*.2)/seg), node=min(f,1.-f)*seg; float ww=w*(.90+.10*smoothstep(.16*w,.02*w,node));
+  float d=abs(p.x)-ww; float li=.62+.42*sqrt(max(0.,1.-x*x*.96))-.20*smoothstep(-.1,1.,x); vec3 c=k*li*(.90+.16*h1(id+s)); c+=vec3(.30,.32,.18)*exp(-pow((x+.42)/.13,2.));
+  c*=1.-.42*smoothstep(.10*w,.02*w,node); c*=1.-.10*step(.5,fract(x*4.+h1(id)));
+  over(c,E(max(d,.0-e))); float cut=e-w*.16; over(mix(vec3(.93,.88,.62),vec3(.62,.66,.34),smoothstep(.5,.9,abs(x))),E(max(d,max(-e,cut))));
+  for(int i=0;i<2;i++){ float g=float(i), y=e-seg*(1.+floor(h1(s+g*7.)*2.)+g*2.)+w*.2, sd=i==0?1.:-1.; vec2 q=vec2(p.x*sd-w*.95,(uEx.y>.5?-y:y)*-1.); q=rot(-.55)*q; float l=w*.95; float lf=max(abs(q.y)-w*.17*sin(clamp(q.x/l,0.,1.)*3.1416),max(-q.x,q.x-l)); over(vec3(.36,.60,.24)*(.8+.4*step(0.,q.y)),E(lf)); } }
+void bird(vec2 p){
+  vec3 k=uCol.rgb; p=rot(uEx.x)*p; float t=uEx.y;
+  over(k*.62,E(tri(p,vec2(-.75,.10),vec2(-1.55,.42),vec2(-1.35,-.12)))); // kuyruk
+  over(vec3(.98,.62,.20),E(tri(p,vec2(.72,.26),vec2(.72,-.10),vec2(1.38,.02))));
+  float b=length((p-vec2(0.,0.))/vec2(1.,.84))-1.; b*=.84; over(mix(k,k*1.35,smoothstep(-.4,.8,p.y)),E(b));
+  over(vec3(1.,.95,.84),E(max(b+.05,length((p-vec2(.28,-.52))/vec2(.86,.55))-1.)));
+  over(vec3(.98,.50,.42),.75*smoothstep(.20,.10,length(p-vec2(.46,-.12))));
+  float e=length(p-vec2(.48,.28)); over(vec3(1.),E(e-.24)); over(vec3(.07,.09,.16),E(length(p-vec2(.54,.28))-.14)); over(vec3(1.),E(length(p-vec2(.59,.34))-.05));
+  for(int i=0;i<3;i++){ float g=float(i); vec2 q=rot(.5+g*.35)*(p-vec2(-.12,.80)); over(k*.55,E(length(q/vec2(.09,.30))*.09-.09)); } // tepelik
+  float a=mix(1.05,-.85,smoothstep(0.,.35,t))+.65*smoothstep(.45,1.,t); vec2 q=rot(a)*(p-vec2(.05,.02)); float w=(length((q+vec2(.52,0.))/vec2(.62,.34))-1.)*.34; over(k*.48,E(w)); over(k*.78,E(w+.08)); }
+void sprite(vec2 q){
+  vec2 c=q*uCell.zw; if(uEx.x<0.) c.x=uCell.z-c.x; c=fract(c); vec2 a=(uCell.xy+vec2(clamp(c.x,.001,.999),clamp(1.-c.y,.001,.999)))*16.; vec4 v=texelFetch(uTex,ivec2(a),0); o=v*uCol.a; }
 void main(){
   vec2 q=(gl_FragCoord.xy-uV.xy)/uV.zw; if(uFlip>.5) q.y=1.-q.y;
   if(uKind==20){ o=texture(uTex,vec2(q.x,1.-q.y))*uCol.a; return; }
+  if(uKind==15){ sprite(q); return; }
   vec2 n=q*2.-1., p=n*uBox.xy+vec2(0.,uBox.z); float l=length(p), t=uEx.w, s=uEx.z; vec3 k=uCol.rgb;
   if(uKind<2) car(p,uKind==0); else if(uKind==2) truck(p); else if(uKind==3) ship(p); else if(uKind==4) rock(p);
   else if(uKind==5){ float d=length(vec2(p.x,max(abs(p.y)-1.,0.))); over(vec3(1.),E(d-.16)); glow(k*exp(-d*3.6)*.9); }
@@ -621,6 +717,10 @@ void main(){
     over(mix(vec3(1.),k,smoothstep(.2,.8,l)),E(l-.72)); glow(k*exp(-max(l-.7,0.)*2.4)*.75*(1.+.12*sin(t*5.))); }
   else if(uKind==8){ float pu=1.+.12*sin(t*3.+s*3.); vec2 a=abs(rot(.785*sin(t*.4+s))*p); glow(k*exp(-min(a.x,a.y)*16.)*exp(-l*1.7)*.9); over(mix(vec3(1.,1.,.95),k,smoothstep(0.,.6,l)),E(l-.50*pu)); glow(k*exp(-max(l-.5,0.)*2.5)*.6*pu); }
   else if(uKind==10) plane(p); else if(uKind==11) storm(p); else if(uKind==12) star(p);
+  else if(uKind==13){ bamboo(p); o=C*uCol.a; return; } else if(uKind==14) bird(p);
+  else if(uKind==16){ over(mix(vec3(1.),k,smoothstep(.0,.9,l)),E(l-.9)); glow(k*exp(-max(l-.8,0.)*2.6)*.7); }
+  else if(uKind==17){ vec2 w=rot(uEx.x)*p; float h=clamp(w.x/uEx.y,0.,1.), r=s*(1.15-.4*h), d=length(w-vec2(h*uEx.y,0.))-r; over(vec3(0.),.35*smoothstep(.22,-.05,length(rot(uEx.x)*(p-vec2(.08,-.12))-vec2(h*uEx.y,0.))-r)); over(vec3(1.,.97,.9),E(d)); over(k*(.82+.3*smoothstep(-.2,.2,p.y)),E(d+.055)); if(uEx.y>1.) over(vec3(.98),E(length(p)-.08)); }
+  else if(uKind==18){ over(vec3(0.),.40*smoothstep(1.35,.6,length(p-vec2(.25,-.4)))); vec2 n2=p; over(mix(k*.34,k,smoothstep(-1.,.7,n2.y-n2.x*.5)),E(l-1.)); over(vec3(1.),smoothstep(.36,.08,length(p-vec2(-.34,.40)))); over(vec3(.45,.62,.80),.5*smoothstep(.10,.0,abs(l-.80))*step(p.y,-.1)); }
   else { float a=atan(p.y,p.x), r=.62+.32*abs(fract(a*1.2732+t*.35)-.5)+.04*sin(t*9.+s); over(vec3(.10,.0,.02),E(l-r)); glow(k*(exp(-abs(l-r)*11.)*1.1+exp(-max(l-r,0.)*2.2)*.42)); over(vec3(1.,.75,.70),E(l-.13-.03*sin(t*7.+s))); }
   o=C*smoothstep(0.,.14,min(1.-abs(n.x),1.-abs(n.y)))*uCol.a; }";
     }

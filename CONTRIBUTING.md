@@ -45,7 +45,7 @@ Turkish text in the source is the key. Wrap it as `L.T("...")` and add the Engli
 | `src/Host.cs`, `src/Masaustu.cs`, `src/Masa.cs` | Desktop window, clicks and typing on the desktop |
 | `src/Arac.cs`, `src/Cizim.cs`, `src/CizimYeni.cs`, `src/Yazi.cs` | Widget kinds, drawing, text sizing |
 | `src/Muzik.cs`, `src/Yakala.cs`, `src/Bolge.cs` | Now playing, window capture, finding the video |
-| `src/Oyun.cs`, `src/EngineOyun.cs` | Game rules, game drawing and buttons. A scene gets a game with `// @oyun surus`, `goktasi`, `isik` or `ucak` |
+| `src/Oyun*.cs`, `src/EngineOyun.cs` | Game rules, game drawing and buttons. A scene gets one or more games with `// @oyun surus`, `goktasi`, `isik`, `ucak`, `kus`, `tilki`, `kostebek` or `tilt`. Games must be original: own name, characters, art and levels |
 | `src/Kayit.cs`, `kurulum/` | File types and default app, installer |
 | `src/Arayuz.cs`, `src/*Sayfa.cs`, `src/Tepsi.cs`, `src/pencere.xaml` | App window, settings, tray menu |
 | `src/KucukResim.cs` | Gallery thumbnails: which cards are visible, compressed store for the rest |

@@ -630,12 +630,13 @@ namespace WpMotor
         {
             foreach (SceneDef d in Scenes())
             {
-                Match m = Regex.Match(d.Source, @"@oyun (\w+)");
-                Same(m.Success ? m.Groups[1].Value : null, d.Game, d.Id);
-                Same(d.Game != null, d.Tags.Contains("oyun"), d.Id);
+                Match m = Regex.Match(d.Source, @"@oyun ([\w ]+)");
+                Same(m.Success ? m.Groups[1].Value.Trim() : "", string.Join(" ", d.Games), d.Id);
+                Same(d.Games.Count > 0, d.Tags.Contains("oyun"), d.Id);
             }
-            Same("surus", Scenes().First(delegate(SceneDef d) { return d.Id == "neon"; }).Game);
-            Same(null, SceneDef.Parse("x", "// @oyun olmayan").Game);
+            Same("surus", Scenes().First(delegate(SceneDef d) { return d.Id == "neon"; }).Games[0]);
+            Same(0, SceneDef.Parse("x", "// @oyun olmayan").Games.Count);
+            Same("tilt,kus", string.Join(",", SceneDef.Parse("x", "// @oyun tilt olmayan kus tilt").Games));
         }
 
         /// <summary>Aynı Windows nesnesini iki ayrı ComImport sınıfı açarsa ikincisi çöker (ses ayarı böyle bozulmuştu).</summary>

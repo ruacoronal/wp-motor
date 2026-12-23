@@ -95,8 +95,8 @@ namespace WpMotor
         public List<Param> Params = new List<Param>();
         public List<PassDef> Passes = new List<PassDef>();
         public string Common = "";
-        /// <summary>Üstünde oynanabilen oyunun adı (Oyun.cs); yoksa null.</summary>
-        public string Game;
+        /// <summary>Üstünde oynanabilen oyunların adları (Oyun.cs).</summary>
+        public readonly List<string> Games = new List<string>();
         public string FileKind { get { return Uses.Contains("video") ? "video" : Uses.Contains("photo") ? "photo" : null; } }
         public bool NeedsAudio { get { return Uses.Contains("audio"); } }
 
@@ -151,9 +151,9 @@ namespace WpMotor
                             if (int.TryParse(v, out rate)) d.Rate = Math.Max(10, Math.Min(60, rate));
                             break;
                         case "oyun":
-                            if (Array.IndexOf(WpMotor.Game.Ids, v) < 0) break;
-                            d.Game = v;
-                            d.Tags.Add("oyun");
+                            foreach (string u in v.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                                if (Array.IndexOf(Game.Ids, u) >= 0 && !d.Games.Contains(u)) d.Games.Add(u);
+                            if (d.Games.Count > 0) d.Tags.Add("oyun");
                             break;
                         case "tag": foreach (string u in v.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) d.Tags.Add(u); break;
                         case "uses": foreach (string u in v.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)) d.Uses.Add(u); break;

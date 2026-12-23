@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 
 namespace WpMotor
 {
@@ -11,10 +12,14 @@ namespace WpMotor
     struct Thing
     {
         public const int Mine = 0, Car = 1, Truck = 2, Ship = 3, Rock = 4, Shot = 5, Blast = 6, Me = 7, Good = 8, Bad = 9, Plane = 10, Storm = 11,
-            Star = 12;
+            Star = 12, Bamboo = 13, Bird = 14, Sprite = 15, Lamp = 16, Flipper = 17, Ball = 18;
         public int Kind;
         /// <summary>S: bir yerel birimin ekran karşılığı. A: açı. E: türe göre fren, sinyal, alev ya da patlamanın yaşı.</summary>
         public float X, Y, S, A, E, Alpha, Seed;
+        /// <summary>Kutusu türden değil oyundan gelen parçaların eni ve boyu; 0 ise türün kutusu geçer.</summary>
+        public float W, H;
+        /// <summary>Resimli parçanın Pixels dokusundaki sırası.</summary>
+        public int Cell;
         public Color Tint;
     }
 
@@ -47,11 +52,29 @@ namespace WpMotor
         public virtual float Flow { get { return 1; } }
         /// <summary>Kameranın yana kayması, ekran yüksekliği cinsinden.</summary>
         public virtual float Sway { get { return 0; } }
+        /// <summary>Oyun masaüstündeki tıklamaları da kullanıyor mu?</summary>
+        public virtual bool Mouse { get { return false; } }
+        /// <summary>Verilen noktaya tıklamak oyuna mı ait? Koordinatlar Thing ile aynıdır.</summary>
+        public virtual bool Wants(float x, float y) { return Mouse; }
+        /// <summary>Arayüz iş parçacığından çağrılır.</summary>
+        public virtual void Click(float x, float y, bool right) { if (!right) Tap(); }
+        /// <summary>Parçaların altına bir kez çizilen, BackKey değişince yenilenen tahta: sol üst köşesi, eni ve boyu.</summary>
+        public virtual RectangleF Back { get { return RectangleF.Empty; } }
+        public virtual string BackKey { get { return null; } }
+        /// <summary>Tahtayı sol üst köşesi (0, 0) olan yüzeye çizer. k: ekran yüksekliğinin piksel karşılığı.</summary>
+        public virtual void PaintBack(Graphics g, float k) { }
+
+        // Basış sayısı: kareler arasında basılıp bırakılan tuş da kaçmasın.
+        int taps, marks;
+        public void Tap() { Interlocked.Increment(ref taps); }
+        public void TapMark() { Interlocked.Increment(ref marks); }
+        protected int Taken() { return Interlocked.Exchange(ref taps, 0); }
+        protected int TakenMarks() { return Interlocked.Exchange(ref marks, 0); }
         protected abstract void Move(float dt);
         /// <summary>Uzaktan yakına sıralı parçalar.</summary>
         public abstract void Draw(List<Thing> to);
 
-        public static readonly string[] Ids = { "surus", "goktasi", "isik", "ucak" };
+        public static readonly string[] Ids = { "surus", "goktasi", "isik", "ucak", "kus", "tilki", "kostebek", "tilt" };
 
         public static Game New(string id, int seed)
         {
@@ -61,6 +84,10 @@ namespace WpMotor
                 case "goktasi": return new Asteroids(seed);
                 case "isik": return new Lights(seed);
                 case "ucak": return new Flight(seed);
+                case "kus": return new Flap(seed);
+                case "tilki": return new Runner(seed);
+                case "kostebek": return new Moles(seed);
+                case "tilt": return new Pinball(seed);
             }
             return null;
         }
@@ -68,8 +95,17 @@ namespace WpMotor
         /// <summary>Başlatma düğmesindeki yazı.</summary>
         public static string Title(string id)
         {
-            return id == "surus" ? L.T("Trafikte sür") : id == "goktasi" ? L.T("Göktaşlarını vur") : id == "ucak" ? L.T("Uçağı uçur")
-                : L.T("Işık topla");
+            switch (id)
+            {
+                case "surus": return L.T("Trafikte sür");
+                case "goktasi": return L.T("Göktaşlarını vur");
+                case "ucak": return L.T("Uçağı uçur");
+                case "kus": return L.T("Kanat çırp");
+                case "tilki": return L.T("Tilkiyle koş");
+                case "kostebek": return L.T("Köstebekleri bul");
+                case "tilt": return L.T("Tilt oyna");
+            }
+            return L.T("Işık topla");
         }
 
         /// <summary>Kare hızı ne olursa olsun aynı sonucu vermesi için küçük adımlarla ilerler.</summary>

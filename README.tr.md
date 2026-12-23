@@ -22,7 +22,7 @@ WP MOTOR, masaüstü simgelerinin arkasına hareketli sahneler çizer. Sahneler 
 - Kendi fotoğraflarının üstüne kar, sis, yağmur ya da yaprak
 - Kendi süresi ve geçişi olan çalma listeleri
 - Sahneyi günün vaktine, havaya, mevsime ya da açık uygulamaya göre seçen kurallar
-- Doğrudan duvar kağıdında oynanan dört küçük oyun: Neon Yol'da trafikte makas atma, uzay sahnelerinde göktaşı vurma, ormanda ve deniz altında ışık toplama, kâğıt uçak uçurma
+- Doğrudan duvar kağıdında oynanan sekiz küçük oyun: Neon Yol'da trafikte makas atma, uzay sahnelerinde göktaşı vurma, ormanda ve deniz altında ışık toplama, kâğıt uçak uçurma, bambuların arasından kuş geçirme, tilkiyle koşup zıplama, sayılardan köstebekleri bulma, tilt
 - [Kendi sahneni yapay zekâya yazdırma](docs/yapay-zeka-rehberi.md): ne istediğini yaz, hazır komutu bir sohbete ver, cevabı geri yapıştır
 - Bir sahneyi tek bir `.wpsahne` dosyası olarak paylaşma
 - Video sesi (başta kapalı) ve oynatma hızı
@@ -87,7 +87,7 @@ PowerShell betik çalıştırmaya izin vermezse `powershell -ExecutionPolicy Byp
 
 ## Oynama
 
-Oyunu olan sahnelerde ekranın alt ortasında bir düğme durur; Neon Yol'da arabaya da tıklayabilirsin. WASD ya da ok tuşlarıyla oynanır, boşluk ateş eder, P duraklatır, Esc çıkar. Widget'ların görünür kalır. Başka bir pencereye geçince oyun duraklar. Düğmeleri Ayarlar > Genel'den gizleyebilirsin.
+Oyunu olan sahnelerde ekranın alt ortasında bir düğme durur; Neon Yol'da arabaya da tıklayabilirsin. WASD ya da ok tuşlarıyla oynanır, boşluk ateş eder, kanat çırpar ya da zıplatır, P duraklatır, Esc çıkar. Köstebek bulmacası fareyle oynanır (sol tık kazar, sağ tık işaretler), kuş tıklamayla da kanat çırpar. Widget'ların görünür kalır. Başka bir pencereye geçince oyun duraklar. Düğmeleri Ayarlar > Genel'den gizleyebilirsin.
 
 ## Sahne yazma
 

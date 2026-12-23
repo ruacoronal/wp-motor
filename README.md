@@ -22,7 +22,7 @@ It is one small program, under 1 MB. It builds with the C# compiler that comes w
 - Snow, fog, rain or leaves over your own photos
 - Playlists with their own timing and transitions
 - Rules that pick the scene by time of day, weather, season or open app
-- Four small games you play right on the wallpaper: weave through traffic on Neon Road, shoot asteroids in the space scenes, collect lights in the forest and under the sea, fly a paper plane
+- Eight small games you play right on the wallpaper: weave through traffic on Neon Road, shoot asteroids in the space scenes, collect lights in the forest and under the sea, fly a paper plane, flap a bird through bamboo, run and jump with a fox, find the moles in a number puzzle, play pinball
 - [Have an AI write your own scene](docs/ai-scene-guide.md): write what you want, give the ready-made prompt to a chat, paste the answer back
 - Share a scene as a single `.wpsahne` file
 - Video sound (off by default) and playback speed
@@ -87,7 +87,7 @@ If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -F
 
 ## Play
 
-Scenes with a game show a button at the bottom center of the display; on Neon Road you can also click the car. Use WASD or the arrow keys, Space to fire, P to pause and Esc to quit. Your widgets stay visible. The game pauses when you switch to another window. You can hide the buttons under Settings > General.
+Scenes with a game show a button at the bottom center of the display; on Neon Road you can also click the car. Use WASD or the arrow keys, Space to fire, flap or jump, P to pause and Esc to quit. The mole puzzle is played with the mouse (left click digs, right click flags) and the bird also flaps on a click. Your widgets stay visible. The game pauses when you switch to another window. You can hide the buttons under Settings > General.
 
 ## Write a scene
 

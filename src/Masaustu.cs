@@ -60,7 +60,7 @@ namespace WpMotor
         MonitorInfo mon;
         POINT downAt;
         RectangleF from;
-        bool dragging, rightDown;
+        bool dragging, rightDown, boardRight;
         string game, gameDown; // imlecin altındaki ve basılan oyun düğmesi
         int downTick;
 
@@ -123,7 +123,7 @@ namespace WpMotor
             mon = m;
             Hover = c != null && !onIcon && h.Act != null ? new Hot { Id = c.Id, Mon = m.Id, R = h.R } : null;
             if (any && hook == IntPtr.Zero) hook = SetWindowsHookEx(MouseLl, proc, Win.GetModuleHandle(null), 0);
-            else if (!any && gameDown == null) Unhook();
+            else if (!any && gameDown == null && !boardRight) Unhook();
         }
 
         // ---- oyun tuşları ----
@@ -273,6 +273,7 @@ namespace WpMotor
                     if (game != null && !onIcon && mon != null && IsDesktop(p))
                     {
                         gameDown = eng.GameHit(mon, p.X - mon.R.L, p.Y - mon.R.T);
+                        if (gameDown == Engine.Board) eng.GameTouch(mon, p.X - mon.R.L, p.Y - mon.R.T, false);
                         // Yutulmaz: masaüstü de tıklanmış olur ve Windows onu kendiliğinden öne alır, tuşlar oyuna gelir.
                         if (gameDown != null) return false;
                     }
@@ -307,6 +308,7 @@ namespace WpMotor
                         string act = gameDown;
                         MonitorInfo on = mon;
                         gameDown = null;
+                        if (act == Engine.Board) return false;
                         if (on != null && eng.GameHit(on, p.X - on.R.L, p.Y - on.R.T) == act)
                         {
                             started = Environment.TickCount;
@@ -326,10 +328,23 @@ namespace WpMotor
                     Cancel();
                     return true;
                 case RightDown:
+                    if (game == Engine.Board && !onIcon && mon != null && IsDesktop(p) &&
+                        eng.GameHit(mon, p.X - mon.R.L, p.Y - mon.R.T) == Engine.Board)
+                    {
+                        // Yutulur: masaüstünün sağ tık menüsü oyunun üstüne açılmasın.
+                        eng.GameTouch(mon, p.X - mon.R.L, p.Y - mon.R.T, true);
+                        boardRight = true;
+                        return true;
+                    }
                     if (over == null || onIcon || !IsDesktop(p)) return false;
                     rightDown = true;
                     return true;
                 case RightUp:
+                    if (boardRight)
+                    {
+                        boardRight = false;
+                        return true;
+                    }
                     if (!rightDown) return false;
                     rightDown = false;
                     if (over != null) eng.RaiseMenu(over, new Point(p.X, p.Y));

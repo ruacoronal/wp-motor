@@ -1039,7 +1039,7 @@ namespace WpMotor
             FrameInput f = BaseInput();
             Cursor(t, ref f, dt);
             Play game = PlayOn(t.M.Id);
-            if (game != null && d.Game != game.G.Id)
+            if (game != null && !d.Games.Contains(game.G.Id))
             {
                 CloseGame(); // sahne değişti
                 game = null;
@@ -1057,7 +1057,7 @@ namespace WpMotor
                 StepGame(game, t.Covered || Locked || host.DisplayOff, dt);
                 flow = game.Paused ? 0 : dt * game.G.Flow;
                 if (game.G is Drive) values = Steer(game.G, d.Id, ref f);
-                else if (game.G is Flight) values = Even(d.Id);
+                else if (game.G is Flight || game.G is Flap || game.G is Runner) values = Even(d.Id);
             }
             GL.Use(t.Dc, rc);
             int prev = t.Qi;
@@ -1636,7 +1636,7 @@ void main(){
                     GL.glBeginQuery(0x88BF, q);
                 }
                 if (demo != null && demo.G is Drive) v = Steer(demo.G, d.Id, ref f);
-                else if (demo != null && demo.G is Flight) v = Even(d.Id);
+                else if (demo != null && (demo.G is Flight || demo.G is Flap || demo.G is Runner)) v = Even(d.Id);
                 i.Render(w, h, 1 / 60.0, ref f, v);
                 if (i.Media != null)
                 {

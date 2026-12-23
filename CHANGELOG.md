@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0
+
+### Added
+- Three wallpapers with four original games on them:
+  - Bamboo Forest: flap a small bird through the gaps in the bamboo with one key or the mouse
+  - Pixel Forest: a side-scrolling platformer. Run with a fox, collect acorns, stomp beetles, jump the pits. The path is made as you go
+  - Highland Meadow: a mole-finding number puzzle for the mouse or the keyboard, and an undersea pinball table
+- A wallpaper can hold more than one game (`// @oyun a b`); each gets its own button
+
+### Changed
+- Games can use the mouse. Only clicks on the game area are used, and only while a game is open
+
 ## 1.4.0
 
 ### Added

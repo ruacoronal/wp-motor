@@ -6,7 +6,7 @@ using System.Linq;
 namespace WpMotor
 {
     /// <summary>Örnek verilerle sahne ve widget çizimi: ekran görüntüleri ve testler için.</summary>
-    static class Ornek
+    static partial class Ornek
     {
         static string Say(string tr, string en) { return L.English ? en : tr; }
 
@@ -180,6 +180,11 @@ namespace WpMotor
                     }
                 f.Up = to > f.Y + .012f;
                 f.Down = to < f.Y - .012f;
+                return;
+            }
+            if (game is Flap || game is Runner || game is Moles || game is Pinball)
+            {
+                PilotNew(game);
                 return;
             }
             var l = (Lights)game;
