@@ -57,6 +57,14 @@ namespace WpMotor
             spin = (spin + dt * songPlay * 1.9) % (2 * Math.PI);
         }
 
+        /// <summary>Dokular gitti; kapak ve video bir sonraki karede yeniden yüklenir.</summary>
+        void ForgetSong()
+        {
+            artNow = null;
+            vidSeen = vidW = vidH = 0;
+            songAt = -9;
+        }
+
         static float Ease(float v, float to, float dt, float speed, bool jump)
         {
             return jump ? to : v + (to - v) * (1 - (float)Math.Exp(-dt * speed));

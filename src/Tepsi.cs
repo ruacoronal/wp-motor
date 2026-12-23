@@ -39,7 +39,7 @@ namespace WpMotor
             Sub(m, L.T("Sahne seç"), SceneItems);
             Sub(m, L.T("Sahne değişimi"), delegate(WF.ToolStripItemCollection to)
             {
-                Choice(to, new[] { "Kapalı", "Sırayla", "Güne göre" }, set.DayPlan ? 2 : set.Shuffle > 0 ? 1 : 0, SetRotation);
+                Choice(to, Rotations.Names, set.Rotation, SetRotation);
             });
             m.Items.Add(new WF.ToolStripSeparator());
 
@@ -51,6 +51,15 @@ namespace WpMotor
                     to.Add(Item(L.T(k.Name), false, delegate { AddWidget(k, CursorMonitor()); }));
                 }
             });
+            if (set.Layouts.Count > 0)
+                Sub(m, L.T("Widget düzeni"), delegate(WF.ToolStripItemCollection to)
+                {
+                    foreach (WLayout l in set.Layouts)
+                    {
+                        string id = l.Id;
+                        to.Add(Item(LayoutTitle(l), set.LayoutOn == id, delegate { SwitchLayout(id); }));
+                    }
+                });
             m.Items.Add(Item(L.T("Widget'ları gizle"), set.WHide, ToggleWidgets));
             m.Items.Add(Item(L.T("Widget'ları yerinde kilitle"), set.WLock, delegate
             {
@@ -120,8 +129,7 @@ namespace WpMotor
         void SceneItems(WF.ToolStripItemCollection to)
         {
             string now = Current();
-            List<SceneDef> all = eng.Scenes.Where(delegate(SceneDef d) { return d.FileKind != "video" || Engine.FileFor(set, d) != null;
-                }).OrderByDescending(delegate(SceneDef d)
+            List<SceneDef> all = eng.Scenes.Where(delegate(SceneDef d) { return eng.Showable(d); }).OrderByDescending(delegate(SceneDef d)
             {
                 return set.Favs.Contains(d.Id);
             }).ToList();
@@ -147,11 +155,9 @@ namespace WpMotor
             return all.FirstOrDefault(delegate(MonitorInfo q) { return p.X >= q.R.L && p.X < q.R.R && p.Y >= q.R.T && p.Y < q.R.B; }) ?? all[0];
         }
 
-        /// <summary>0 kapalı, 1 sırayla, 2 güneşin durumuna göre.</summary>
         void SetRotation(int mode)
         {
-            set.DayPlan = mode == 2;
-            set.Shuffle = mode != 1 ? 0 : set.Shuffle > 0 ? set.Shuffle : 15;
+            set.Rotation = mode;
             eng.RestartDayPlan();
             Later();
             SettingsChanged();

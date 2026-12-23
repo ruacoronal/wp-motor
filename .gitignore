@@ -5,7 +5,7 @@ cikti/
 
 # Kişisel ayarlar ve notlar
 veri/
-hata.txt
+hata*.txt
 
 # Araçlar
 .vs/

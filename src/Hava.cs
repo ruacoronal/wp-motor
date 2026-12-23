@@ -45,7 +45,7 @@ namespace WpMotor
         public bool Central { get { return Name == Region || Name == (District ?? "").Replace(" İlçesi", ""); } }
     }
 
-    /// <summary>Konumu bulur, Open-Meteo'dan 7 günlük tahmini alır. Yalnızca masaüstünde gösterilecekse çalışır.</summary>
+    /// <summary>Konumu bulur, Open-Meteo'dan 7 günlük tahmini alır. Tahmin yalnızca masaüstünde gösterilecekse istenir.</summary>
     public static class Weather
     {
         public static volatile Forecast Now;
@@ -53,7 +53,27 @@ namespace WpMotor
         public static volatile Place At;
         public static volatile string Error;
         public static int Version;
-        public static double Lat = 41.02, Lon = 28.98; // güneş hesabı için; konum bulununca güncellenir
+        /// <summary>Güneş hesabı için; konum bulunana dek saat diliminden tahmin edilir.</summary>
+        public static double Lat = 41.02, Lon = GuessLon(TimeZoneInfo.Local);
+        /// <summary>Bir sahne ya da gün planı güneşi kullanıyor; widget olmasa da konum gerekir. Motor günceller.</summary>
+        public static volatile bool SunWanted;
+
+        /// <summary>Türkiye için İstanbul, öteki yerler için saat diliminin orta boylamı.</summary>
+        internal static double GuessLon(TimeZoneInfo z)
+        {
+            return z.Id == "Turkey Standard Time" ? 28.98 : Math.Max(-180, Math.Min(180, z.BaseUtcOffset.TotalHours * 15));
+        }
+
+        /// <summary>Seçilmiş şehrin yeri ağa çıkmadan bilinir ve hemen kullanılır.</summary>
+        internal static bool TakeCity(Settings s)
+        {
+            if (s.LocMode != 2 || string.IsNullOrEmpty(s.City)) return false;
+            Lat = s.CityLat;
+            Lon = s.CityLon;
+            At = new Place { Name = s.City, Lat = s.CityLat, Lon = s.CityLon };
+            return true;
+        }
+
         static Settings set;
         static readonly AutoResetEvent wake = new AutoResetEvent(false);
 
@@ -65,9 +85,16 @@ namespace WpMotor
         public static void Start(Settings s)
         {
             set = s;
+            TakeCity(s);
             try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; }
             catch (NotSupportedException) { }
             new Thread(Loop) { IsBackground = true, Name = "hava", Priority = ThreadPriority.BelowNormal }.Start();
+        }
+
+        /// <summary>Hava durumuna bakan bir sahne kuralı yürürlükte mi?</summary>
+        internal static bool RulesNeed(Settings s)
+        {
+            return s.UseRules && s.SceneRules.Any(delegate(SceneRule r) { return r.Kind == "hava"; });
         }
 
         static volatile bool force;
@@ -83,20 +110,22 @@ namespace WpMotor
         {
             ThreadName.Set("hava");
             string key = null;
-            DateTime next = DateTime.MinValue, good = DateTime.MinValue;
+            DateTime next = DateTime.MinValue, good = DateTime.MinValue, place = DateTime.MinValue;
             while (true)
             {
-                if (Widgets.Uses(set, "hava", "gunes"))
+                string k = set.LocMode + "|" + (set.LocMode == 2 ? set.City + set.CityLat + set.CityLon : "");
+                if (k != key)
                 {
-                    string k = set.LocMode + "|" + (set.LocMode == 2 ? set.City + set.CityLat + set.CityLon : "");
-                    if (k != key)
-                    {
-                        key = k;
-                        Now = null;
-                        Error = null;
-                        Version++;
-                        next = DateTime.MinValue;
-                    }
+                    key = k;
+                    Now = null;
+                    At = null;
+                    Error = null;
+                    Version++;
+                    next = place = DateTime.MinValue;
+                    TakeCity(set);
+                }
+                if (Widgets.Uses(set, "hava", "gunes") || RulesNeed(set))
+                {
                     if (DateTime.UtcNow >= next || force)
                     {
                         force = false;
@@ -119,6 +148,23 @@ namespace WpMotor
                         Version++;
                         next = DateTime.UtcNow.AddMinutes(f != null ? 20 : 2);
                     }
+                }
+                else if (SunWanted && set.LocMode != 2 && DateTime.UtcNow >= place)
+                {
+                    // Yalnızca yer: tahmin istenmez, konum bilgisayardan çıkmaz (internet adresi seçilmediyse).
+                    try
+                    {
+                        Use(Locate());
+                        Error = null;
+                        place = DateTime.UtcNow.AddHours(6);
+                    }
+                    catch (Exception e)
+                    {
+                        Trouble t = e as Trouble;
+                        Error = t != null ? t.Message : "Konum bulunamadı";
+                        place = DateTime.UtcNow.AddMinutes(15);
+                    }
+                    Version++;
                 }
                 wake.WaitOne(5000);
             }
@@ -155,11 +201,16 @@ namespace WpMotor
             }
         }
 
-        static Forecast Get(Place p)
+        static void Use(Place p)
         {
             At = set.LocMode == 0 ? new Place { Lat = p.Lat, Lon = p.Lon } : p;
             Lat = p.Lat;
-            Lon = p.Lon; // hizmete yaklaşık 1 km'ye yuvarlanmış konum gider
+            Lon = p.Lon;
+        }
+
+        static Forecast Get(Place p)
+        {
+            Use(p); // hizmete yaklaşık 1 km'ye yuvarlanmış konum gider
             var o = Json("https://api.open-meteo.com/v1/forecast?latitude=" + p.Lat.ToString("0.00", CultureInfo.InvariantCulture) + "&longitude="
                 + p.Lon.ToString("0.00", CultureInfo.InvariantCulture)
                 + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max&timezone=auto&forecast_days=7");

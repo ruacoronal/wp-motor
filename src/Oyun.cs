@@ -10,7 +10,8 @@ namespace WpMotor
     /// </summary>
     struct Thing
     {
-        public const int Mine = 0, Car = 1, Truck = 2, Ship = 3, Rock = 4, Shot = 5, Blast = 6, Me = 7, Good = 8, Bad = 9;
+        public const int Mine = 0, Car = 1, Truck = 2, Ship = 3, Rock = 4, Shot = 5, Blast = 6, Me = 7, Good = 8, Bad = 9, Plane = 10, Storm = 11,
+            Star = 12;
         public int Kind;
         /// <summary>S: bir yerel birimin ekran karşılığı. A: açı. E: türe göre fren, sinyal, alev ya da patlamanın yaşı.</summary>
         public float X, Y, S, A, E, Alpha, Seed;
@@ -50,7 +51,7 @@ namespace WpMotor
         /// <summary>Uzaktan yakına sıralı parçalar.</summary>
         public abstract void Draw(List<Thing> to);
 
-        public static readonly string[] Ids = { "surus", "goktasi", "isik" };
+        public static readonly string[] Ids = { "surus", "goktasi", "isik", "ucak" };
 
         public static Game New(string id, int seed)
         {
@@ -59,6 +60,7 @@ namespace WpMotor
                 case "surus": return new Drive(seed);
                 case "goktasi": return new Asteroids(seed);
                 case "isik": return new Lights(seed);
+                case "ucak": return new Flight(seed);
             }
             return null;
         }
@@ -66,7 +68,8 @@ namespace WpMotor
         /// <summary>Başlatma düğmesindeki yazı.</summary>
         public static string Title(string id)
         {
-            return id == "surus" ? L.T("Trafikte sür") : id == "goktasi" ? L.T("Göktaşlarını vur") : L.T("Işık topla");
+            return id == "surus" ? L.T("Trafikte sür") : id == "goktasi" ? L.T("Göktaşlarını vur") : id == "ucak" ? L.T("Uçağı uçur")
+                : L.T("Işık topla");
         }
 
         /// <summary>Kare hızı ne olursa olsun aynı sonucu vermesi için küçük adımlarla ilerler.</summary>
@@ -480,6 +483,139 @@ namespace WpMotor
                 to.Add(new Thing { Kind = Thing.Blast, X = p.X, Y = p.Y, S = .07f, E = p.Age / .7f, Alpha = 1, Tint = p.Bad ? Danger : Gold });
             to.Add(new Thing { Kind = Thing.Me, X = X, Y = Y, S = .030f, A = (float)Math.Atan2(vy, vx),
                 E = Math.Min(1, (float)Math.Sqrt(vx * vx + vy * vy) * 1.4f), Alpha = Over ? .35f : 1, Tint = Color.FromArgb(120, 235, 255) });
+        }
+    }
+
+    /// <summary>Kâğıt uçak fırtına bulutlarının arasından uçurulur; yıldızlar art arda toplandıkça daha çok puan verir.</summary>
+    sealed class Flight : Game
+    {
+        // sahneler/ucak.glsl en öndeki bulutları uHiz 1 iken saniyede bu kadar kaydırır (ekran yüksekliği).
+        const float SceneSpeed = .42f;
+        /// <summary>İki fırtına arasında her zaman kalan boşluk.</summary>
+        internal const float Gap = .36f;
+        const float Top = .36f, Floor = -.40f;
+
+        public class Cloud { public float X, Y, R, Seed; }
+
+        public class Star { public float X, Y, Seed; }
+
+        class Pop { public float X, Y, Age; }
+
+        static readonly Color Gold = Color.FromArgb(255, 220, 120), Paper = Color.FromArgb(255, 250, 240), Dark = Color.FromArgb(74, 60, 104);
+        public readonly List<Cloud> Clouds = new List<Cloud>();
+        public readonly List<Star> Stars = new List<Star>();
+        readonly List<Pop> pops = new List<Pop>();
+        public float X, Y = .05f, V = .5f;
+        public int Got;
+        float vy, dx, wait = .9f, lane;
+        int combo;
+
+        public Flight(int seed) : base(seed) { }
+        public override string Id { get { return "ucak"; } }
+        public override string Hint
+        {
+            get { return L.T("W ve S ile yüksel ve alçal, D hızlandırır. Yıldızları topla, fırtına bulutlarına çarpma."); }
+        }
+
+        public override string Side { get { return L.T("Yıldız"); } }
+        public override string SideValue { get { return Got.ToString(); } }
+        public override float Flow { get { return V / SceneSpeed; } }
+
+        protected override void Move(float dt)
+        {
+            float edge = Aspect / 2, home = -edge * .48f;
+            if (Age <= dt * 1.5f) X = home;
+            for (int i = pops.Count - 1; i >= 0; i--)
+            {
+                pops[i].X -= V * dt;
+                if ((pops[i].Age += dt) > .7f) pops.RemoveAt(i);
+            }
+            if (Over)
+            {
+                V = Ease(V, .06f, dt, 2.5f);
+                vy -= .9f * dt; // düşerken süzülür
+                Y = Math.Max(Y + vy * dt, -.7f);
+            }
+            else
+            {
+                float cruise = Math.Min(.98f, .50f + Age * .0062f);
+                V = Ease(V, cruise * (Right ? 1.28f : Left ? .82f : 1), dt, 2);
+                vy = Ease(vy, AxisY == 0 ? -.045f : AxisY * (.52f + V * .22f), dt, 6.5f); // bırakılınca kâğıt uçak yavaşça alçalır
+                Y = Clamp(Y + vy * dt, Floor, Top);
+                dx = Ease(dx, AxisX * edge * .12f, dt, 2);
+                X = home + dx;
+                Score += V * dt * 12;
+            }
+            for (int i = Clouds.Count - 1; i >= 0; i--)
+            {
+                Cloud c = Clouds[i];
+                c.X -= V * dt;
+                if (c.X < -edge - .3f)
+                {
+                    Clouds.RemoveAt(i);
+                    continue;
+                }
+                float a = c.X - X, b = c.Y + Sink(c) - Y, r = c.R * .80f + .016f;
+                if (!Over && a * a * .52f + b * b * 1.7f < r * r)
+                {
+                    pops.Add(new Pop { X = X, Y = Y });
+                    vy = .10f;
+                    End();
+                }
+            }
+            for (int i = Stars.Count - 1; i >= 0; i--)
+            {
+                Star s = Stars[i];
+                s.X -= V * dt;
+                float a = s.X - X, b = s.Y - Y;
+                bool hit = !Over && a * a + b * b < .052f * .052f;
+                if (!hit && s.X > -edge - .1f) continue;
+                Stars.RemoveAt(i);
+                if (!hit) continue;
+                pops.Add(new Pop { X = s.X, Y = s.Y });
+                Got++;
+                combo = ToastAge < 1.6f ? Math.Min(combo + 1, 9) : 1;
+                Score += 10 * combo;
+                Say("+" + 10 * combo + (combo > 1 ? "  ×" + combo : ""));
+            }
+            if (Over) return;
+            wait -= V * dt;
+            if (wait <= 0) Spawn(edge + .2f);
+        }
+
+        float Sink(Cloud c) { return .012f * (float)Math.Sin(Age * 1.3f + c.Seed); }
+
+        /// <summary>
+        /// Sıradaki engel. Geçilecek boşluğun yeri bir öncekinden en çok uçağın yetişebileceği kadar uzaklaşır; yıldızlar yolu gösterir.
+        /// </summary>
+        void Spawn(float x)
+        {
+            float step = Math.Max(.52f, .92f - Age * .005f), was = lane;
+            lane = Clamp(lane + Next(-1, 1) * step * .42f, -.20f, .17f);
+            float r = Next(.070f, .105f);
+            int kind = Age < 4 ? 0 : Rnd.Next(3);
+            if (kind != 1) Clouds.Add(new Cloud { X = x, Y = lane + Gap / 2 + r * .66f, R = r, Seed = Next(0, 50) });
+            if (kind != 0)
+                Clouds.Add(new Cloud { X = x + Next(-.06f, .06f), Y = lane - Gap / 2 - r * .66f, R = Next(.070f, .105f), Seed = Next(0, 50) });
+            int n = Rnd.Next(3, 6);
+            for (int i = 0; i < n; i++)
+            {
+                float k = (i + 1f) / (n + 1), e = k * k * (3 - 2 * k);
+                Stars.Add(new Star { X = x - step * (1 - k), Y = was + (lane - was) * e, Seed = Next(0, 6) });
+            }
+            wait = step;
+        }
+
+        public override void Draw(List<Thing> to)
+        {
+            foreach (Star s in Stars)
+                to.Add(new Thing { Kind = Thing.Star, X = s.X, Y = s.Y, S = .021f, Alpha = 1, Seed = s.Seed, Tint = Gold });
+            to.Add(new Thing { Kind = Thing.Plane, X = X, Y = Y, S = .060f, A = Clamp(vy * .85f, -.75f, .55f), E = Over ? 0 : V, Alpha = 1,
+                Tint = Paper });
+            foreach (Cloud c in Clouds)
+                to.Add(new Thing { Kind = Thing.Storm, X = c.X, Y = c.Y + Sink(c), S = c.R, Alpha = 1, Seed = c.Seed, Tint = Dark });
+            foreach (Pop p in pops)
+                to.Add(new Thing { Kind = Thing.Star, X = p.X, Y = p.Y, S = .021f, E = p.Age / .7f, Alpha = 1, Tint = Gold });
         }
     }
 }

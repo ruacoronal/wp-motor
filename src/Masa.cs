@@ -57,21 +57,40 @@ namespace WpMotor
         void DesktopEdit(DesktopAction a)
         {
             if (commit != null) commit();
+            if (a.Verb == "bakim")
+            {
+                Show();
+                F<RadioButton>("SekAyar").IsChecked = true;
+                AyarSec("bakim");
+                return;
+            }
             if (a.Verb == "dosya")
             {
                 PickPhoto(a.Cfg);
                 return;
             }
+            if (a.Verb == "uygulama")
+            {
+                PickApp(a.Cfg);
+                return;
+            }
             WOpt opt = WKind.Of(a.Cfg.Kind).Options.FirstOrDefault(delegate(WOpt o) { return o.Key == a.Key; });
+            if (a.Verb == "klasor")
+            {
+                if (opt != null) PickFolder(a.Cfg, opt);
+                return;
+            }
             if (a.Verb == "sec")
             {
                 if (opt != null) Choose(a, opt);
                 return;
             }
             bool row = a.Key == "satir", lines = opt != null && opt.Kind == "lines", date = opt != null && opt.Kind == "date";
-            string text = row ? RowText(a.Cfg, a.Index) : a.Cfg.Get(a.Key);
-            string hint = row ? L.T("Yeni iş") : date ? L.T("gg.aa.yyyy") : a.Key.StartsWith("gun") ? L.T("Bu güne not") : opt != null
-                ? L.T(opt.Label) : "";
+            bool habit = a.Key == "huy";
+            List<Habit> habits = habit ? Habit.Read(a.Cfg.Get("kayit")) : null;
+            string text = row ? RowText(a.Cfg, a.Index) : habit ? a.Index < habits.Count ? habits[a.Index].Name : "" : a.Cfg.Get(a.Key);
+            string hint = row ? L.T("Yeni iş") : habit ? L.T("Yeni alışkanlık") : date ? L.T("gg.aa.yyyy") : a.Key.StartsWith("gun")
+                ? L.T("Bu güne not") : opt != null ? L.T(opt.Label) : "";
             OpenBox(a, text, hint, lines, date, delegate(string s)
             {
                 if (row)
@@ -79,9 +98,11 @@ namespace WpMotor
                     {
                         return s.Trim() == "" ? "" : (old.StartsWith("[x]") ? "[x] " : "") + s.Trim();
                     });
+                else if (habit) eng.HabitName(a.Cfg, a.Index, s);
                 else
                 {
                     a.Cfg.Set(a.Key, lines ? s : s.Trim());
+                    Feeds.Kick();
                     eng.RaiseChanged();
                 }
                 eng.Nudge();
@@ -298,6 +319,7 @@ namespace WpMotor
         void SetOption(WidgetCfg c, string key, string value)
         {
             c.Set(key, value);
+            Feeds.Kick();
             eng.RaiseChanged();
             eng.Nudge();
         }
@@ -371,6 +393,28 @@ namespace WpMotor
                     AddChoices(sub.DropDownItems, c, o);
                     m.Items.Add(sub);
                 }
+            }
+            foreach (WOpt opt in kind.Options)
+            {
+                WOpt o = opt;
+                if (o.Kind == "folder")
+                {
+                    m.Items.Add(Item(L.T(o.Label) + "…", false, delegate { PickFolder(c, o); }));
+                    if (c.Get(o.Key) != "")
+                        m.Items.Add(Item(L.T("Klasörü kaldır"), false, delegate { Applied(c, o.Key, ""); }));
+                }
+                if (o.Kind != "apps") continue;
+                m.Items.Add(Item(L.T("Kısayol ekle") + "…", false, delegate { PickApp(c); }));
+                WF.ToolStripMenuItem drop = Item(L.T("Kısayolu kaldır"), false, null);
+                drop.DropDown.Renderer = m.Renderer;
+                List<string> apps = Sheet.Lines(c.Get(o.Key));
+                for (int i = 0; i < apps.Count; i++)
+                {
+                    int k = i;
+                    drop.DropDownItems.Add(Item(Icons.NameOf(apps[i]), false, delegate { DropApp(c, k); }));
+                }
+                drop.Enabled = apps.Count > 0;
+                m.Items.Add(drop);
             }
             m.Items.Add(new WF.ToolStripSeparator());
             m.Items.Add(Item(L.T("Otomatik hizala"), set.WAlign, delegate

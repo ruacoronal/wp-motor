@@ -13,9 +13,10 @@ namespace WpMotor
     /// </summary>
     static class Registration
     {
-        public static readonly string[] Photos = { ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif" };
+        public static readonly string[] Photos = { ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp" };
         public static readonly string[] Videos = { ".mp4", ".m4v", ".mov", ".mkv", ".wmv", ".avi", ".webm" };
-        const string App = "WP MOTOR", PhotoId = "WpMotor.Foto", VideoId = "WpMotor.Video", Verb = "WpMotor";
+        const string App = "WP MOTOR", PhotoId = "WpMotor.Foto", VideoId = "WpMotor.Video", SceneId = "WpMotor.Sahne", SceneExt = ".wpsahne",
+            Verb = "WpMotor";
 
         /// <summary>Kayıtların kökü. Testler gerçek kayıtlara dokunmamak için değiştirir.</summary>
         internal static string Root = "Software";
@@ -57,6 +58,10 @@ namespace WpMotor
             Type(exe, VideoId, L.T("Video"), Videos);
             foreach (string e in Photos.Concat(Videos))
                 Put(Caps + "\\FileAssociations", e, Photos.Contains(e) ? PhotoId : VideoId);
+            Put("Classes\\" + SceneId, "", L.T("WP MOTOR sahnesi"));
+            Put("Classes\\" + SceneId + "\\DefaultIcon", "", exe + ",0");
+            Put("Classes\\" + SceneId + "\\shell\\open\\command", "", Open(exe));
+            Put("Classes\\" + SceneExt, "", SceneId);
             Changed();
         }
 
@@ -86,6 +91,8 @@ namespace WpMotor
             }
             Drop("Classes\\" + PhotoId);
             Drop("Classes\\" + VideoId);
+            Drop("Classes\\" + SceneId);
+            if (Read("Classes\\" + SceneExt, "") == SceneId) Drop("Classes\\" + SceneExt);
             Drop("WpMotor");
             using (RegistryKey k = Key("RegisteredApplications")) k.DeleteValue(App, false);
             Changed();

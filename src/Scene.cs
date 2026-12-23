@@ -25,6 +25,42 @@ namespace WpMotor
         public int Count;
         public StringBuilder Code = new StringBuilder();
         public int Line = 1;
+
+        /// <summary>#pass satırındaki tek bir ayar. Aralık dışındaki değer de geçersiz sayılır; alanlar yarım kalmaz.</summary>
+        public void Option(string text)
+        {
+            string[] kv = text.Split('=');
+            if (kv.Length < 2) return;
+            string v = kv[1];
+            if (kv[0] == "scale")
+            {
+                float s = float.Parse(v, CultureInfo.InvariantCulture);
+                if (!(s >= .01f && s <= 4)) throw new FormatException();
+                Scale = s;
+            }
+            else if (kv[0] == "fmt") F32 = v == "32";
+            else if (kv[0] == "count") Count = Between(v, SceneDef.MaxPoints);
+            else if (kv[0] == "size")
+            {
+                // size=512x512 sabit, size=h360 yüksekliği sabit
+                if (v.StartsWith("h")) FixedH = Between(v.Substring(1), SceneDef.MaxSize);
+                else
+                {
+                    string[] s = v.Split('x');
+                    if (s.Length != 2) throw new FormatException();
+                    int a = Between(s[0], SceneDef.MaxSize), b = Between(s[1], SceneDef.MaxSize);
+                    FixedW = a;
+                    FixedH = b;
+                }
+            }
+        }
+
+        static int Between(string s, int max)
+        {
+            int n = int.Parse(s, NumberStyles.None, CultureInfo.InvariantCulture);
+            if (n < 1 || n > max) throw new FormatException();
+            return n;
+        }
     }
 
     /// <summary>Sahne dosyasının ayrıştırılmış hali. GL bilmez; arayüz de motor da bunu okur.</summary>
@@ -35,8 +71,26 @@ namespace WpMotor
         public bool User;
         public DateTime Stamp;
         /// <summary>Hazır sahnelerin adı ve açıklaması arayüz diline çevrilir; kullanıcının yazdığı olduğu gibi kalır.</summary>
-        public string Title { get { return User ? Name : L.T(Name); } }
-        public string About { get { return User ? Desc : L.T(Desc); } }
+        public string Title { get { return User || Owned != null ? Name : L.T(Name); } }
+        public string About { get { return User || Owned != null ? Desc : L.T(Desc); } }
+        /// <summary>Kitaplık öğesiyse gösterdiği dosya, değilse null.</summary>
+        public string Owned;
+        /// <summary>Yavaş akan sahnenin yeterli bulduğu kare hızı; 0 sınırsız. Güç harcamasını azaltır.</summary>
+        public int Rate;
+
+        /// <summary>Bu sahnenin tek bir kullanıcı dosyasını gösteren hali: kendi adı, küçük resmi ve ayarları olur.</summary>
+        public SceneDef Own(string id, string file)
+        {
+            SceneDef d = Parse(id, Source);
+            d.Owned = file;
+            d.Name = System.IO.Path.GetFileNameWithoutExtension(file);
+            d.Desc = file;
+            d.Tags = new HashSet<string> { "kendi" };
+            d.Order = Order;
+            d.Stamp = Stamp;
+            return d;
+        }
+
         public HashSet<string> Uses = new HashSet<string>(), Tags = new HashSet<string>();
         public List<Param> Params = new List<Param>();
         public List<PassDef> Passes = new List<PassDef>();
@@ -46,7 +100,17 @@ namespace WpMotor
         public string FileKind { get { return Uses.Contains("video") ? "video" : Uses.Contains("photo") ? "photo" : null; } }
         public bool NeedsAudio { get { return Uses.Contains("audio"); } }
 
-        static float F(string s) { return float.Parse(s, CultureInfo.InvariantCulture); }
+        /// <summary>Okunurken atlanan satırların açıklaması; sahne yine de çalışır. Yoksa null.</summary>
+        public string Warning;
+
+        static float F(string s)
+        {
+            float v = float.Parse(s, CultureInfo.InvariantCulture);
+            if (float.IsNaN(v) || float.IsInfinity(v)) throw new FormatException();
+            return v;
+        }
+
+        void Warn(int line, string text) { if (Warning == null) Warning = L.F("Satır {0} anlaşılamadı: {1}", line, text); }
 
         public static SceneDef Load(string path)
         {
@@ -56,8 +120,12 @@ namespace WpMotor
             return d;
         }
 
+        public const int MaxPasses = 16, MaxSize = 8192, MaxPoints = 4000000;
+
+        /// <summary>Hiçbir metinde hata fırlatmaz: anlaşılmayan satır atlanır ve Warning'e yazılır.</summary>
         public static SceneDef Parse(string id, string src)
         {
+            src = src ?? "";
             var d = new SceneDef { Id = id, Source = src, Name = id };
             var common = new StringBuilder();
             PassDef cur = null;
@@ -78,6 +146,10 @@ namespace WpMotor
                             int o;
                             if (int.TryParse(v, out o)) d.Order = o;
                             break;
+                        case "kare":
+                            int rate;
+                            if (int.TryParse(v, out rate)) d.Rate = Math.Max(10, Math.Min(60, rate));
+                            break;
                         case "oyun":
                             if (Array.IndexOf(WpMotor.Game.Ids, v) < 0) break;
                             d.Game = v;
@@ -89,35 +161,22 @@ namespace WpMotor
                 }
                 else if ((m = Regex.Match(t, @"^uniform\s+(\w+)\s+(\w+)\s*;\s*//\s*@(\w+)\s+""([^""]*)""\s*(.*)$")).Success)
                     try { d.Params.Add(ParseParam(m)); }
-                catch (Exception) { }
+                catch (Exception) { d.Warn(line, t); }
                 if (t.StartsWith("#pass"))
                 {
+                    if (d.Passes.Count >= MaxPasses)
+                    {
+                        d.Warn(line, t);
+                        break;
+                    }
                     cur = new PassDef { Line = line + 1 };
                     d.Passes.Add(cur);
                     string[] w = t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                     if (w.Length > 1) cur.Name = w[1];
                     for (int i = 2; i < w.Length; i++)
                     {
-                        string[] kv = w[i].Split('=');
-                        if (kv.Length < 2) continue;
-                        try
-                        {
-                            if (kv[0] == "scale") cur.Scale = F(kv[1]);
-                            else if (kv[0] == "fmt") cur.F32 = kv[1] == "32";
-                            else if (kv[0] == "count") cur.Count = Math.Min(4000000, int.Parse(kv[1]));
-                            else if (kv[0] == "size")
-                            {
-                                // size=512x512 sabit, size=h360 yüksekliği sabit
-                                if (kv[1][0] == 'h') cur.FixedH = int.Parse(kv[1].Substring(1));
-                                else
-                                {
-                                    string[] s = kv[1].Split('x');
-                                    cur.FixedW = int.Parse(s[0]);
-                                    cur.FixedH = int.Parse(s[1]);
-                                }
-                            }
-                        }
-                        catch (FormatException) { }
+                        try { cur.Option(w[i]); }
+                        catch (Exception) { d.Warn(line, w[i]); }
                     }
                     if (cur.Name == "points" && cur.Count == 0) cur.Count = 65536;
                     continue;
@@ -133,6 +192,7 @@ namespace WpMotor
             }
             else d.Common = common.ToString();
             if (Regex.IsMatch(src, @"\b(iBass|iMid|iTreble|iLevel|iAudio|spectrum)\b")) d.Uses.Add("audio");
+            if (Regex.IsMatch(src, @"\biSun\b")) d.Uses.Add("sun");
             return d;
         }
 
@@ -181,7 +241,7 @@ namespace WpMotor
         internal enum U
         {
             Resolution, Time, TimeDelta, FrameRate, Frame, SampleRate, Mouse, Date, Cursor, CursorVel, Click, Sun, Bass, Mid, Treble, Level, Channel0,
-                Channel1, Channel2, Channel3, ChannelResolution, Audio, Points, Noise, Photo, VideoY, VideoUV, PhotoAspect, Video
+                Channel1, Channel2, Channel3, ChannelResolution, Audio, Points, Noise, Photo, VideoY, VideoUV, PhotoAspect, Video, Span
         }
 
         static readonly string[] Names = Enum.GetNames(typeof(U)).Select(delegate(string n) { return "i" + n; }).ToArray();
@@ -191,7 +251,7 @@ namespace WpMotor
 precision highp float; precision highp int;
 uniform vec3 iResolution; uniform float iTime, iTimeDelta, iFrameRate; uniform int iFrame; uniform vec4 iMouse, iDate;
 uniform sampler2D iChannel0, iChannel1, iChannel2, iChannel3, iAudio, iPoints, iNoise, iPhoto, iVideoY, iVideoUV;
-uniform vec3 iChannelResolution[4]; uniform float iChannelTime[4]; uniform float iSampleRate;
+uniform vec2 iSpan; uniform vec3 iChannelResolution[4]; uniform float iChannelTime[4]; uniform float iSampleRate;
 uniform float iBass, iMid, iTreble, iLevel, iPhotoAspect;
 uniform vec4 iCursor, iClick, iSun, iVideo;
 uniform vec2 iCursorVel;
@@ -211,7 +271,7 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
                     fs = "#version 330 core\nin vec4 v_col; out vec4 o; void main(){ vec2 d=gl_PointCoord*2.-1.; float a=max(0.,1.-dot(d,d)); o=v_col*a; }";
                 }
                 else
-                    fs = common + "\nout vec4 _out; void main(){ vec4 c=vec4(0.,0.,0.,1.); mainImage(c, gl_FragCoord.xy); "
+                    fs = common + "\nout vec4 _out; void main(){ vec4 c=vec4(0.,0.,0.,1.); mainImage(c, gl_FragCoord.xy + iSpan); "
                         + (p.Name == "image" ? "c.a=1.; if(any(isnan(c))) c=vec4(0,0,0,1);" : "") + " _out=c; }";
                 string err;
                 s.Prog[i] = GL.Program(vs, fs, out err);
@@ -248,6 +308,8 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
         public float[] Date;
         public float Bass, Mid, Treble, Level;
         public uint AudioTex, NoiseTex;
+        /// <summary>Ekranlara yayılırken bütün resmin boyu ve bu yüzeyin soldan, alttan uzaklığı (piksel). Boy 0 ise yayılmaz.</summary>
+        public int SpanW, SpanH, SpanX, SpanY;
     }
 
     /// <summary>Bir sahnenin tek bir yüzeydeki (ekran, küçük resim, önizleme) çalışan kopyası.</summary>
@@ -259,6 +321,7 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
         public uint Output;
         public int W, H;
         public string LastFile;
+        public double FileAt = -9;
         class Buf
         {
             public uint A, B;
@@ -314,7 +377,6 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
             Time += dt;
             float fdt = (float)Math.Max(dt, 1e-4);
             var def = P.Def;
-            if (Media != null) Media.Upload(Time);
             for (int i = 0; i < bufs.Length; i++)
             {
                 PassDef p = def.Passes[i];
@@ -334,8 +396,8 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
 
                 if (f.Down > 0)
                 {
-                    mx = f.Cx * pw;
-                    my = f.Cy * ph;
+                    mx = f.Cx * (f.SpanW > 0 ? f.SpanW : pw);
+                    my = f.Cy * (f.SpanW > 0 ? f.SpanH : ph);
                     if (mdx <= 0)
                     {
                         mdx = mx;
@@ -384,7 +446,10 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
         void Uniforms(int i, int w, int h, float dt, ref FrameInput f, Func<string, float[]> value)
         {
             pass = i;
-            if (At(SceneProgram.U.Resolution) >= 0) GL.glUniform3f(At(SceneProgram.U.Resolution), w, h, 1);
+            bool span = f.SpanW > 0;
+            if (At(SceneProgram.U.Resolution) >= 0)
+                GL.glUniform3f(At(SceneProgram.U.Resolution), span ? f.SpanW : w, span ? f.SpanH : h, 1);
+            if (At(SceneProgram.U.Span) >= 0) GL.glUniform2f(At(SceneProgram.U.Span), f.SpanX, f.SpanY);
             Set1(At(SceneProgram.U.Time), (float)Time);
             Set1(At(SceneProgram.U.TimeDelta), dt);
             Set1(At(SceneProgram.U.FrameRate), 1f / dt);
@@ -464,7 +529,7 @@ float spectrum(float x){ return texture(iAudio, vec2(clamp(x,0.,1.)*.984+.008, .
             }
             if (Media != null)
             {
-                Media.Dispose();
+                Media.Release();
                 Media = null;
             }
         }

@@ -147,7 +147,7 @@ namespace WpMotor
             if (busy) return;
             if (done)
             {
-                if (!remove) Links_(Path.Combine(o.Folder, Installer.Exe));
+                if (!remove) Links_(Path.Combine(o.Folder, Installer.Exe)); // zaten çalışıyorsa yalnızca penceresi açılır
                 W.Close();
                 return;
             }

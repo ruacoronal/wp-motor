@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -25,8 +26,22 @@ namespace WpMotor
         public byte[] Px = new byte[0];
         public int W, H;
         int taken;
+        volatile bool done;
         public bool TryTake() { return Interlocked.CompareExchange(ref taken, 1, 0) == 0; }
-        public void Release() { Interlocked.Exchange(ref taken, 0); }
+        public void Release()
+        {
+            Interlocked.Exchange(ref taken, 0);
+            if (done) Drop();
+        }
+
+        /// <summary>Bir daha kare gelmeyecek: tampon boştaysa hemen, arayüz okuyorsa o bitince bırakılır.</summary>
+        public void Drop()
+        {
+            done = true;
+            if (!TryTake()) return;
+            Px = new byte[0];
+            Interlocked.Exchange(ref taken, 0);
+        }
     }
 
     public partial class Engine
@@ -39,7 +54,8 @@ namespace WpMotor
             public MonitorInfo M;
             public IntPtr Hwnd, Dc;
             public SceneInst Inst, Old;
-            public double FadeT = 9;
+            public double FadeT = 9, FadeLen = 1.5;
+            public int FadeKind;
             public string Want;
             public bool Covered, Shown;
             public double Lag; // örtülüyken atlanan karelerin süresi
@@ -63,18 +79,17 @@ namespace WpMotor
             public SceneInst Inst;
             public uint Fbo, Tex, Pbo;
             public bool Pending, Frozen, Sent;
-            public double Last = -1, Age;
-            public string Error;
+            public double Last = -1, Age, Blank; // Blank: dosyası henüz açılmamışken geçen süre
             public SceneDef Def;
             public float Soft;
-            public readonly PixelFrame Frame = new PixelFrame();
+            public PixelFrame Frame = new PixelFrame();
         }
 
         readonly Settings set;
         readonly Thread th;
         volatile bool run = true;
         DesktopHost host;
-        IntPtr rc, baseDc;
+        IntPtr rc, baseWnd, baseDc, timer;
         readonly List<Target> targets = new List<Target>();
         readonly Dictionary<string, SceneProgram> programs = new Dictionary<string, SceneProgram>();
         readonly Dictionary<string, Slot> slots = new Dictionary<string, Slot>();
@@ -84,8 +99,10 @@ namespace WpMotor
         volatile bool draftNew;
         uint blit, audioTex, noiseTex;
         double now;
+        Stopwatch clock;
         volatile ScreenStat[] stats = new ScreenStat[0];
-        public string Fatal;
+        /// <summary>Çizim durduysa nedeni; motor bekleyip yeniden başlar ve ilk karede bunu boşaltır.</summary>
+        public volatile string Fatal;
         volatile bool rescan = true;
         double fps = 60;
 
@@ -96,6 +113,18 @@ namespace WpMotor
         public event Action<string, PixelFrame> Thumb;
         public event Action<string, string> SceneError;
         public event Action<string> DraftResult;
+        /// <summary>Çizim başladı ve birkaç saniyedir yürüyor (çizim iş parçacığından gelir).</summary>
+        public event Action Settled;
+        /// <summary>
+        /// Çizim daha önce yürüyordu ama art arda birkaç kez yeniden kurulamadı. Güncellenen sürücü eski sürece artık yüklenemiyor olabilir;
+        /// programın yeniden başlaması gerekir (çizim iş parçacığından gelir, her başarısızlıkta yinelenir).
+        /// </summary>
+        public event Action Stuck;
+        internal const int StuckAfter = 5;
+        /// <summary>Çizim geri geliyor ama her seferinde yeniden çöküyor; durduruldu (çizim iş parçacığından gelir). Halted kaldırılınca yeniden denenir.</summary>
+        public event Action GaveUp;
+        /// <summary>Hatadan sonra yeniden denenmesin.</summary>
+        public volatile bool Halted;
 
         public Engine(Settings s)
         {
@@ -132,32 +161,60 @@ namespace WpMotor
         public static string BuiltinDir { get { return Path.Combine(Settings.Root, "sahneler"); } }
         public static string UserDir { get { return Path.Combine(Settings.Root, "veri", "sahnelerim"); } }
         string stamp = "";
-        bool LoadScenes()
+        readonly object loading = new object();
+        /// <summary>Sahneleri hemen yeniden okur; kitaplığa eklenen öğe beklemeden bulunur. ScenesChanged çağrılmaz.</summary>
+        public void Reload() { LoadScenes(); }
+        bool LoadScenes() { lock (loading) return LoadAll(); }
+
+        bool LoadAll()
         {
             var files = new List<string>();
             foreach (string dir in new[] { BuiltinDir, UserDir })
-                if (Directory.Exists(dir)) files.AddRange(Directory.GetFiles(dir, "*.glsl"));
+                try { if (Directory.Exists(dir)) files.AddRange(Directory.GetFiles(dir, "*.glsl")); }
+            catch (Exception e)
+            {
+                Log.Write("sahne klasörü", e);
+                return false; // eldeki sahneler kalır, bir saniye sonra yeniden denenir
+            }
             string st = string.Join("|", files.Select(delegate(string f) { return f + File.GetLastWriteTimeUtc(f).Ticks; }).ToArray());
+            List<KeyValuePair<string, string>> own = set.Library();
+            st += string.Join("|", own.Select(delegate(KeyValuePair<string, string> o)
+            {
+                return o.Key + "=" + o.Value + "=" + set.OwnName(o.Key);
+            }).ToArray());
             if (st == stamp) return false;
             stamp = st;
             var l = new List<SceneDef>();
             foreach (string f in files)
-                try
+            {
+                SceneDef old = scenes.FirstOrDefault(delegate(SceneDef d) { return d.Path == f; }), n = old;
+                try { if (old == null || old.Stamp != File.GetLastWriteTimeUtc(f)) n = SceneDef.Load(f); }
+                catch (Exception e)
                 {
-                    SceneDef old = scenes.FirstOrDefault(delegate(SceneDef d)
-                    {
-                        return d.Path == f && d.Stamp == File.GetLastWriteTimeUtc(f);
-                    });
-                    SceneDef n = old ?? SceneDef.Load(f);
-                    n.User = f.StartsWith(UserDir);
-                    l.RemoveAll(delegate(SceneDef d) { return d.Id == n.Id; });
-                    l.Add(n);
+                    // Dosya kilitliyse sonra yeniden okunur; o zamana dek önceki hali kalır, öteki sahneler etkilenmez.
+                    if (!(e is IOException || e is UnauthorizedAccessException))
+                        Log.Write("sahne " + Path.GetFileName(f), e);
+                    stamp = "";
                 }
-            catch (IOException) { stamp = ""; }
+                if (n == null) continue;
+                n.User = f.StartsWith(UserDir);
+                l.RemoveAll(delegate(SceneDef d) { return d.Id == n.Id; });
+                l.Add(n);
+            }
+            foreach (KeyValuePair<string, string> o in own)
+            {
+                SceneDef from = l.FirstOrDefault(delegate(SceneDef d) { return d.Id == Settings.KindOf(o.Key) && !d.User; });
+                if (from == null) continue;
+                SceneDef old = scenes.FirstOrDefault(delegate(SceneDef d) { return d.Id == o.Key; });
+                SceneDef mine = old != null && old.Owned == o.Value && old.Stamp == from.Stamp ? old : from.Own(o.Key, o.Value);
+                mine.Name = set.OwnName(o.Key) ?? Path.GetFileNameWithoutExtension(o.Value); // ad değişince sahne yeniden derlenmez
+                l.Add(mine);
+            }
             l.Sort(delegate(SceneDef a, SceneDef b)
             {
                 return a.Order != b.Order ? a.Order.CompareTo(b.Order) : string.Compare(a.Name, b.Name, StringComparison.CurrentCulture);
             });
+            if (stamp == "" && l.SequenceEqual(scenes)) return false; // okunamayan dosya yüzünden galeri her saniye yenilenmesin
             scenes = l;
             return true;
         }
@@ -213,16 +270,16 @@ namespace WpMotor
         /// <summary>Ekranda, önizlemede ya da oynayan küçük resimde kullanılmayan programları bırakır; en son kullanılan <paramref name="keep"/> tanesi kalır.</summary>
         void FreePrograms(int keep)
         {
-            var idle = programs.Where(delegate(KeyValuePair<string, SceneProgram> q)
+            var unused = programs.Where(delegate(KeyValuePair<string, SceneProgram> q)
             {
                 SceneProgram p = q.Value;
-                return q.Key != DraftKey && !targets.Any(delegate(Target t)
+                return q.Key != DraftKey && !targets.Concat(idle).Any(delegate(Target t)
                 {
                     return t.Inst != null && t.Inst.P == p || t.Old != null && t.Old.P == p;
                 }) && !slots.Values.Any(delegate(Slot s) { return s.Inst != null && s.Inst.P == p; })
-                    && (pv == null || pv.Inst == null || pv.Inst.P != p);
+                    && (pv == null || pv.Inst == null || pv.Inst.P != p) && (still == null || still.Full == null || still.Full.P != p);
             }).OrderByDescending(delegate(KeyValuePair<string, SceneProgram> q) { return q.Value.Used; }).Skip(keep).ToList();
-            foreach (var q in idle)
+            foreach (var q in unused)
             {
                 q.Value.Dispose();
                 programs.Remove(q.Key);
@@ -246,21 +303,55 @@ namespace WpMotor
             if (d.FileKind == null) return null;
             string f = s.GetFile(d.Id);
             if (!string.IsNullOrEmpty(f) && File.Exists(f)) return f;
-            return d.FileKind == "photo" ? WindowsWallpaper() : null;
+            return d.FileKind == "photo" && d.Owned == null ? WindowsWallpaper() : null;
         }
 
-        void SyncMedia(SceneInst i)
+        /// <summary>Sahnenin dosyasını açar ve bir kare ilerletir. desk: masaüstünde; yalnızca o zaman ses çıkar.</summary>
+        void SyncMedia(SceneInst i, bool run, bool desk)
         {
-            if (i.P.Def.FileKind == null) return;
-            string f = FileFor(set, i.P.Def);
-            if (f == i.LastFile) return;
-            i.LastFile = f;
-            if (i.Media != null)
-            {
-                i.Media.Dispose();
-                i.Media = null;
-            }
-            if (f != null) i.Media = Media.Open(i.P.Def.FileKind, f);
+            SceneDef d = i.P.Def;
+            if (d.FileKind == null) return;
+            if (now - i.FileAt > .5 || now < i.FileAt) // diske her karede bakılmaz
+                {
+                    i.FileAt = now;
+                    string f = FileFor(set, d);
+                    if (f != i.LastFile)
+                    {
+                        i.LastFile = f;
+                        Media old = i.Media;
+                        i.Media = f != null ? Media.Open(d.FileKind, f) : null;
+                        if (old != null) old.Release();
+                    }
+                    Report(d.Id, i.Media != null ? i.Media.Error : d.Owned != null ? L.T("Dosya bulunamadı.") : null);
+                }
+            Media m = i.Media;
+            if (m == null) return;
+            var v = m as VideoMedia;
+            if (v != null) v.Speed = Math.Max(.25f, Math.Min(2, Value(d, "uHiz", 1)));
+            m.Tick(now, run);
+            if (v != null && desk && run) v.Sound(Muted ? 0 : Math.Max(0, Math.Min(1, Value(d, "uSes", 0))), now);
+        }
+
+        /// <summary>Video sesi uygulama kuralıyla susturuldu.</summary>
+        public volatile bool Muted;
+
+        float Value(SceneDef d, string name, float def)
+        {
+            float[] v = set.Get(d.Id, name);
+            return v != null && v.Length > 0 ? v[0] : def;
+        }
+
+        readonly Dictionary<string, string> mediaErrors = new Dictionary<string, string>();
+        /// <summary>Sahnenin fotoğrafı ya da videosu açılamadı (ikinci değer null: artık açılıyor).</summary>
+        public event Action<string, string> MediaError;
+        void Report(string id, string error)
+        {
+            string old;
+            mediaErrors.TryGetValue(id, out old);
+            if (old == error) return;
+            mediaErrors[id] = error;
+            Action<string, string> e = MediaError;
+            if (e != null) e(id, error);
         }
 
         // ---- ortam ----
@@ -281,7 +372,8 @@ namespace WpMotor
             return new[] { (float)(alt / rad), (float)hh, (float)ph, (float)local.TimeOfDay.TotalDays };
         }
 
-        const double CoveredFps = 30; // üstü bütünüyle örtülü ekranda da sahne sürer, yalnızca seyrek çizilir
+        const double CoveredFps = 15; // üstü bütünüyle örtülü ekranda da sahne sürer, yalnızca seyrek çizilir
+        const int TimeEvery = 8; // ekran kartı süresi kaç karede bir ölçülür; ölçümün kendisi de kare başına iş çıkarır
         bool onBattery, saver;
         void Environment_()
         {
@@ -331,7 +423,8 @@ namespace WpMotor
 
         void SyncTargets()
         {
-            List<MonitorInfo> ms = MonitorInfo.All().Where(delegate(MonitorInfo m) { return set.RunsOn(m.Id); }).ToList();
+            List<MonitorInfo> every = MonitorInfo.All(), ms = every.Where(delegate(MonitorInfo m) { return set.RunsOn(m.Id); }).ToList();
+            wanted = every.Count == 0 ? -1 : ms.Count;
             bool same = ms.Count == targets.Count;
             if (same)
                 for (int i = 0; i < ms.Count; i++)
@@ -345,7 +438,7 @@ namespace WpMotor
                 for (int i = 0; i < ms.Count; i++) targets[i].M = ms[i];
                 return;
             }
-            GL.wglMakeCurrent(baseDc, rc);
+            GL.Use(baseDc, rc);
             foreach (Target t in targets) Drop(t);
             targets.Clear();
             foreach (MonitorInfo m in ms)
@@ -377,22 +470,142 @@ namespace WpMotor
         }
 
         // ---- ana döngü ----
+        readonly Recovery heal = new Recovery();
         void Loop()
         {
             ThreadName.Set("cizim");
-            try { LoopInner(); }
-            catch (Exception e)
+            while (run)
             {
-                Fatal = e.Message;
-                try { File.AppendAllText(Path.Combine(Settings.Root, "hata.txt"), DateTime.Now + " " + e + "\r\n"); }
-                catch (Exception) { }
+                var up = Stopwatch.StartNew();
+                try
+                {
+                    LoopInner();
+                    return;
+                }
+                catch (Exception e)
+                {
+                    Fatal = e.Message;
+                    Log.Write("çizim", e);
+                }
+                bool stood = settled;
+                settled = false; // sonraki deneme daha bağlamı kuramadan düşerse yürümüş sayılmasın
+                Discard();
+                Recovery.Next next = heal.Fell(stood, up.Elapsed.TotalMinutes);
+                int wait = RestartDelay(heal.Falls - 1);
+                if (next == Recovery.Next.Stop) Halted = true;
+                Action tell = next == Recovery.Next.Stop ? GaveUp : next == Recovery.Next.NewProcess ? Stuck : null;
+                if (tell != null) tell();
+                for (int i = 0; i < wait * 10 && run && !Halted; i++) Thread.Sleep(100);
+                if (!Halted) continue;
+                while (Halted && run) Thread.Sleep(100);
+                heal.Forget();
             }
+        }
+
+        /// <summary>
+        /// Çizim düştükten sonra ne yapılacağı. İki ayrı dert ayrılır: çizim hiç geri gelmiyorsa sürücü bu sürece yüklenemiyordur, yeni süreç
+        /// gerekir. Geri gelip yeniden düşüyorsa sürücü sağlamdır ve büyük olasılıkla sahne ağırdır; yeni süreç aynı döngüyü baştan başlatır.
+        /// </summary>
+        internal class Recovery
+        {
+            internal const int Crashes = 3;
+            public enum Next { Again, NewProcess, Stop }
+            /// <summary>Bekleme süresini belirleyen art arda düşüş sayısı.</summary>
+            public int Falls;
+            int dead, crashes; // dead: son yürüyüşü bitiren hatadan bu yana
+            bool worked;
+
+            /// <summary>stood: çizim bu kez oturmuştu, minutes: ne kadar sürdü.</summary>
+            public Next Fell(bool stood, double minutes)
+            {
+                if (minutes > 5) Falls = crashes = 0;
+                Falls++;
+                worked |= stood;
+                dead = stood ? 1 : dead + 1;
+                if (stood) crashes++;
+                return crashes >= Crashes ? Next.Stop : worked && dead >= StuckAfter ? Next.NewProcess : Next.Again;
+            }
+
+            /// <summary>Kullanıcı yeniden denemek istedi.</summary>
+            public void Forget() { Falls = dead = crashes = 0; }
+        }
+
+        /// <summary>Çizim hatasından sonra kaç saniye beklenir; sürücü güncellenirken boşuna yüklenilmez.</summary>
+        internal static Func<int, int> RestartDelay = delegate(int fails) { return new[] { 1, 3, 10, 30, 60, 300 }[Math.Min(fails, 5)]; };
+
+        /// <summary>
+        /// Hatadan sonra her şeyi bırakır ki LoopInner baştan kurabilsin. Bağlam zaten ölmüş olabilir; bu yüzden her adım
+        /// ayrı ayrı denenir. DesktopHost kalır: pencere sınıfı ilk yordamı tutar, ikinci bir sahip açılamaz.
+        /// </summary>
+        void Discard()
+        {
+            RefusePictures();
+            Action<Action> quiet = delegate(Action a)
+            {
+                try { a(); }
+                catch (Exception e) { Log.Write("toparlanma", e); }
+            };
+            quiet(delegate { audio.Enable(false); });
+            if (rc != IntPtr.Zero) quiet(delegate { GL.wglMakeCurrent(baseDc, rc); });
+            foreach (Target t in targets.ToList())
+            {
+                Target u = t;
+                quiet(delegate { Drop(u); });
+            }
+            quiet(StopIdle);
+            idle.Clear();
+            tintFbo = tintTex = 0;
+            foreach (Slot s in slots.Values.ToList())
+            {
+                Slot u = s;
+                quiet(delegate { FreeSlot(u); });
+            }
+            quiet(FreePreview);
+            quiet(Media.ReleaseAll);
+            quiet(CloseGl); // programlar ve kalan dokular da gider
+            targets.Clear();
+            slots.Clear();
+            pv = null;
+            programs.Clear();
+            mediaErrors.Clear();
+            draftNew = draft != null; // düzenleyicinin önizlemesi de yeniden derlenir
+            broken.Clear();
+            overlays.Clear();
+            frosts.Clear();
+            plates.Clear();
+            wl.Clear();
+            bl.Clear();
+            gameLocs.Clear();
+            hits.Clear();
+            gameButtons.Clear();
+            glassProg = widProg = gameProg = blit = audioTex = noiseTex = artTex = artOld = vidTex = 0;
+            ForgetSong();
+            stats = new ScreenStat[0];
+        }
+
+        /// <summary>Sürücü sıfırlandıysa ya da bağlam başka bir nedenle öldüyse hata fırlatır; Loop yeniden kurar.</summary>
+        void CheckContext()
+        {
+            bool lost = !GL.wglMakeCurrent(baseDc, rc);
+            if (!lost && GL.glGetGraphicsResetStatusARB != null) lost = GL.glGetGraphicsResetStatusARB() != 0;
+            if (lost) throw new Exception(L.T("Ekran kartı sürücüsü yeniden başladı."));
+        }
+
+        void CloseGl()
+        {
+            GL.wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+            if (rc != IntPtr.Zero) GL.wglDeleteContext(rc);
+            if (baseDc != IntPtr.Zero) Win.ReleaseDC(baseWnd, baseDc);
+            if (timer != IntPtr.Zero) Win.CloseHandle(timer);
+            rc = baseDc = timer = IntPtr.Zero;
         }
 
         void InitGl()
         {
-            host = new DesktopHost();
-            baseDc = Win.GetDC(host.BaseWindow);
+            if (host == null) host = new DesktopHost();
+            GL.Forget();
+            baseWnd = host.NewSurface();
+            baseDc = Win.GetDC(baseWnd);
             rc = GL.CreateContext(baseDc);
             Gpu = Marshal.PtrToStringAnsi(GL.glGetString(0x1F01)) + ", OpenGL " + Marshal.PtrToStringAnsi(GL.glGetString(0x1F02)); // GL_RENDERER, GL_VERSION
             if (GL.wglSwapIntervalEXT != null) GL.wglSwapIntervalEXT(0);
@@ -411,10 +624,84 @@ namespace WpMotor
 
         /// <summary>Ekran kartının adı ve OpenGL sürümü; Hakkında bölümü için.</summary>
         public volatile string Gpu = "";
+        volatile RuleState rules = RuleState.None;
+        bool emptied;
+
+        /// <summary>"Durdur ve belleği boşalt" kuralı: ekranda son kare kalır, ekran kartındaki ve bellekteki her şey bırakılır.</summary>
+        void Empty()
+        {
+            GL.Use(baseDc, rc);
+            foreach (Target t in targets)
+            {
+                if (t.Inst != null) t.Inst.Dispose();
+                if (t.Old != null) t.Old.Dispose();
+                t.Inst = t.Old = null;
+                DropFrost(t.M.Id);
+            }
+            FreePrograms(0);
+            GC.Collect();
+        }
+
+        // ---- ekranlara yayma ----
+        /// <summary>Sahne ekranlara yayılabilir mi? Kendi tamponları olan sahneler her ekranda ayrı çizilir.</summary>
+        public static bool CanSpan(SceneDef d)
+        {
+            return d.Passes.Count == 1 && d.Passes[0].Scale == 1 && d.Passes[0].FixedH == 0; // küçük tamponda ekran payı hesabı tutmaz
+        }
+
+        bool Spans(SceneDef d) { return set.SameOnAll && set.Span && targets.Count > 1 && CanSpan(d); }
+
+        /// <summary>Bütün ekranları kapsayan dikdörtgen.</summary>
+        internal static RECT Around(IEnumerable<RECT> all)
+        {
+            RECT u = all.First();
+            foreach (RECT r in all)
+            {
+                u.L = Math.Min(u.L, r.L);
+                u.T = Math.Min(u.T, r.T);
+                u.R = Math.Max(u.R, r.R);
+                u.B = Math.Max(u.B, r.B);
+            }
+            return u;
+        }
+
+        RECT AllScreens()
+        {
+            return Around(targets.Select(delegate(Target t) { return t.M.R; }));
+        }
+        double spanTime; // bütün ekranlar aynı anı gösterir
+
+        /// <summary>w×h çizilecek ekranın bütündeki yeri; OpenGL gibi alttan ölçülür.</summary>
+        internal static void SpanOf(RECT all, RECT mon, int w, int h, ref FrameInput f)
+        {
+            double kx = w / (double)mon.W, ky = h / (double)mon.H;
+            f.SpanW = (int)Math.Round(all.W * kx);
+            f.SpanH = (int)Math.Round(all.H * ky);
+            f.SpanX = (int)Math.Round((mon.L - all.L) * kx);
+            f.SpanY = (int)Math.Round((all.B - mon.B) * ky);
+        }
+
+        // ---- sahne dururken ----
+        /// <summary>Dururken de çizilmesi gereken bir şey var mı: yeni seçilen sahne, süren geçiş, daha açılmamış dosya, değişen ayar.</summary>
+        bool Unsettled(Target t, SceneDef d)
+        {
+            SceneProgram p;
+            if (programs.TryGetValue(d.Id, out p) && p.Error != null) return false; // bozuk sahne çizilmez, beklenmez de
+            if (now - touched < .5 || t.FadeT < t.FadeLen + .1 || t.Old != null || t.Inst == null || t.Inst.P.Def.Id != d.Id)
+                return true;
+            Media m = t.Inst.Media;
+            return m != null && m.Ready == 0 && m.Error == null;
+        }
+
+        bool resting; // masaüstü duruyor; galeri yine de oynayabilir
+        volatile bool settled;
+        int wanted; // yüzey açılması gereken ekran sayısı
+
         void LoopInner()
         {
             InitGl();
-            if (!Bench && !NoDesktop)
+            drawing = true;
+            if (!Bench && !NoDesktop && input == null)
             {
                 input = new DesktopInput(this, set);
                 host.Hotkey = delegate(int id)
@@ -424,10 +711,11 @@ namespace WpMotor
                 };
                 host.Every(50, input.Tick);
             }
-            var sw = Stopwatch.StartNew();
-            IntPtr timer = Win.CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x1F0003);
+            Stopwatch sw = clock = clock ?? Stopwatch.StartNew(); // yeniden başlarken süre geri sarmaz
+            now = sw.Elapsed.TotalSeconds;
+            timer = Win.CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x1F0003);
             if (timer == IntPtr.Zero) timer = Win.CreateWaitableTimerEx(IntPtr.Zero, null, 0, 0x1F0003);
-            double last = 0, tEnv = -1, tMon = -1, tFiles = 0, tStat = 0, tShuffle = 0, next = 0;
+            double born = now, last = now, tRule = -1, tEnv = -1, tMon = -1, tFiles = 0, tStat = now, tShuffle = 0, next = now;
             while (run)
             {
                 now = sw.Elapsed.TotalSeconds;
@@ -436,18 +724,23 @@ namespace WpMotor
                 if (now > tMon && !NoDesktop)
                 {
                     tMon = now + 1;
+                    CheckContext();
                     SyncTargets();
                     if (!Bench)
                     {
                         SyncHotkeys();
-                        if (set.DayPlan) DayScene();
-                        else dayPart = -1;
+                        SyncScenes();
                     }
                 }
                 if (now > tEnv)
                 {
                     tEnv = now + .25;
                     Environment_();
+                }
+                if (now > tRule && !Bench && !NoDesktop)
+                {
+                    tRule = now + 1.5;
+                    RuleWatch.Look(set, delegate(RuleState r) { rules = r; });
                 }
                 if (now > tFiles || rescan)
                 {
@@ -459,6 +752,7 @@ namespace WpMotor
                         if (a != null) a();
                     }
                 }
+                if (skip) SkipLists();
                 if (nudged)
                 {
                     nudged = false;
@@ -467,8 +761,22 @@ namespace WpMotor
                     touched = now;
                 }
                 bool eco = onBattery && set.Battery == 1;
-                bool all = !Bench && (Paused && now - touched > .5 || Locked || host.DisplayOff || saver && set.Battery > 0 || onBattery
-                    && set.Battery == 2);
+                RuleState rule = Bench ? RuleState.None : rules;
+                Muted = rule.Mute;
+                // Ekranlar kural sürerken yeniden kurulursa (çözünürlük değişti, ekran takıldı) ilk kareden sonra yine boşaltılır.
+                if (!rule.Stop) emptied = false;
+                else if (targets.All(delegate(Target t) { return t.Shown; }) && (!emptied || targets.Any(delegate(Target t)
+                {
+                    return t.Inst != null;
+                })))
+                {
+                    emptied = true;
+                    Empty();
+                }
+                bool halted = Paused || rule.Pause;
+                bool all = !Bench && (rule.Stop || halted || Locked || host.DisplayOff || saver && set.Battery > 0 || onBattery && set.Battery == 2);
+                resting = all;
+                if (!Bench && (!NoDesktop || IdleScreens != null)) SyncIdle(all);
                 if (set.Shuffle > 0 && now - tShuffle > set.Shuffle * 60)
                 {
                     if (tShuffle > 0 && !all && play == null) Next();
@@ -478,41 +786,70 @@ namespace WpMotor
 
                 int hz = 60;
                 foreach (Target t in targets) hz = Math.Max(hz, t.M.Hz);
-                fps = Pace(Math.Min(hz, 165), eco);
+                fps = Pace(set.Fps, Math.Min(hz, 165), eco);
+                double calm = Calm(set.Fps, Math.Min(hz, 165), eco);
                 if (audio.On) UploadAudio();
-                bool any = false, needAudio = false;
+                if (!halted && !all) spanTime = spanTime > 5400 ? 0 : spanTime + dt;
+                double need = 0; // çizilen ekranların gerçekte istediği kare hızı
+                bool any = false, needAudio = false, sun = set.DayPlan || set.UseRules && set.SceneRules.Any(delegate(SceneRule r)
+                {
+                    return r.Kind == "gunes";
+                });
                 foreach (Target t in targets)
                 {
                     string id = set.SceneFor(set.SameOnAll ? "*" : t.M.Id);
                     SceneDef d = Find(id) ?? scenes.FirstOrDefault();
                     if (d == null) continue;
+                    sun |= d.Uses.Contains("sun");
                     bool gaming = PlayOn(t.M.Id) != null && !Locked && !host.DisplayOff;
-                    if (!gaming && Paused && !Locked && !host.DisplayOff && !t.Covered && t.Shown
-                        && now - t.Last >= (now - lively < .5 ? 1 / 60.0 : 1) && Shown(t.M.Id).Count > 0)
+                    if (!gaming && halted && !rule.Stop && !Locked && !host.DisplayOff && !t.Covered && t.Shown)
                     {
-                        t.Fps = 0;
-                        Draw(t, d, 0, eco);
-                        continue;
-                    } // sahne dururken saat ilerler
-                    if (!gaming && (all || t.Covered && set.CoverPause) && t.Shown)
+                        // Sahne dururken saat widget'ı ilerler ve yeni seçilen sahne görünür; sahnenin ve videonun kendi saati durur (dt 0).
+                        bool fresh = Unsettled(t, d);
+                        any |= fresh;
+                        if (now - t.Last >= (fresh || now - lively < .5 ? 1 / 60.0 : 1) && (fresh || Shown(t.M.Id).Count > 0))
+                        {
+                            t.Fps = 0;
+                            t.Lag = 0;
+                            Draw(t, d, 0, eco);
+                            continue;
+                        }
+                    }
+                    if ((!gaming || rule.Stop) && (all || idleOn || t.Covered && set.CoverPause) && t.Shown)
                     {
                         // ilk kare her durumda çizilir
                         t.Fps = 0;
                         if (t.Inst != null && t.Inst.Output != 0 && now - Math.Max(t.OpenAt, t.Last) > 10)
                         {
-                            GL.wglMakeCurrent(baseDc, rc);
+                            GL.Use(baseDc, rc);
                             t.Inst.Trim();
                             DropFrost(t.M.Id);
                         }
                         continue;
                     }
-                    if (d.NeedsAudio || SongNeedsAudio(t.M.Id)) needAudio = true;
+                    bool song = SongNeedsAudio(t.M.Id);
+                    if ((d.NeedsAudio || song) && (!t.Covered || now - t.OpenAt < 5)) needAudio = true; // örtülü ekranın sesi dinlenmez
                     any = true;
                     t.Lag += dt;
-                    if (t.Covered && t.Shown && t.Lag < .9 / CoveredFps) continue;
-                    Draw(t, d, t.Lag, eco);
+                    bool busy = gaming || d.FileKind == "video" || now - lively < 1.5 || Unsettled(t, d);
+                    double rate = RateOf(fps, calm, song ? 0 : d.Rate, t.Covered, busy);
+                    need = Math.Max(need, rate);
+                    if (rate < fps && t.Shown && t.Lag < .9 / rate) continue;
+                    Draw(t, d, all && !gaming ? 0 : t.Lag, eco);
                     t.Lag = 0;
                 }
+                foreach (Target t in idle)
+                {
+                    any = true;
+                    need = fps;
+                    DrawIdle(t, dt);
+                    needAudio |= t.Inst != null && t.Inst.P.Def.NeedsAudio;
+                }
+                SyncTint();
+                VideoMedia.Hush(now);
+                Weather.SunWanted = sun;
+                TakePictures();
+                any |= still != null; // kaydedilen sahne ısınıyor; masaüstü dursa da kareler sürer
                 if (ThumbsOn && Preview != null)
                 {
                     any = true;
@@ -524,12 +861,13 @@ namespace WpMotor
                     FreePreview();
                     needAudio |= DrawSlots();
                 }
-                else if (slots.Count > 0 || pv != null)
+                else if (pv != null || slots.Values.Any(delegate(Slot s) { return !s.Frozen; }))
                 {
-                    GL.wglMakeCurrent(baseDc, rc);
+                    // Donmuş olanların resmi arayüzde duruyor; galeriye dönülünce yeniden çözülmezler.
+                    GL.Use(baseDc, rc);
                     FreePreview();
-                    foreach (Slot s in slots.Values) FreeSlot(s);
-                    slots.Clear();
+                    foreach (string k in slots.Keys.Where(delegate(string q) { return !slots[q].Frozen; }).ToList())
+                        DropSlot(k);
                     FreePrograms(0);
                 }
                 audio.Enable(needAudio);
@@ -544,6 +882,14 @@ namespace WpMotor
                     }
                     tStat = now;
                     Publish(all);
+                    if (!settled && now - born > 3 && Drawing(NoDesktop, wanted, targets.Count(delegate(Target t) { return t.Shown; })))
+                    {
+                        settled = true;
+                        Fatal = null;
+                        if (!Bench) Memory.RestSoon(12); // açılışta bir kez kullanılanlar
+                        Action ok = Settled;
+                        if (ok != null) ok();
+                    }
                 }
 
                 if (!any)
@@ -552,7 +898,7 @@ namespace WpMotor
                     next = sw.Elapsed.TotalSeconds;
                     continue;
                 }
-                next += 1.0 / fps;
+                next += 1.0 / (need > 0 && !ThumbsOn && still == null ? need : fps); // seyrek çizilen sahnede döngü de seyrek döner
                 double left = next - sw.Elapsed.TotalSeconds;
                 if (left < -.1) next = sw.Elapsed.TotalSeconds;
                 else if (left > .0003)
@@ -565,19 +911,29 @@ namespace WpMotor
             }
             if (input != null) host.Run(input.Stop);
             audio.Enable(false);
-            GL.wglMakeCurrent(baseDc, rc);
+            GL.Use(baseDc, rc);
+            StopIdle();
             foreach (Target t in targets) Drop(t);
             targets.Clear();
-            GL.wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
-            GL.wglDeleteContext(rc);
+            CloseGl();
         }
+
+        /// <summary>
+        /// Çizim yürüyor mu? wanted: çizilmesi gereken ekran, shown: ilk karesi görünen. Hiç yüzey açılamadıysa yürümüyordur;
+        /// bütün ekranları kapatmak ise kullanıcının seçimidir (wanted 0). Ekran listesi okunamadıysa wanted -1 gelir.
+        /// </summary>
+        internal static bool Drawing(bool noDesktop, int wanted, int shown) { return noDesktop || wanted == 0 || shown > 0; }
+
+        /// <summary>Gösterecek bir şeyi var mı: boş video sahnesi ve dosyası kaybolmuş kitaplık öğesi atlanır.</summary>
+        public bool Showable(SceneDef d) { return d.FileKind == null || FileFor(set, d) != null; }
 
         public void Next()
         {
+            if (NextInLists()) return;
             List<string> favs = set.Favs;
             var pool = scenes.Where(delegate(SceneDef d)
             {
-                return (d.FileKind != "video" || FileFor(set, d) != null) && (!set.ShuffleFavs || favs.Contains(d.Id));
+                return Showable(d) && (set.ShuffleOwn ? d.Owned != null : !set.ShuffleFavs || favs.Contains(d.Id));
             }).ToList();
             if (pool.Count < 2) return;
             var keys = set.SameOnAll ? new List<string> { "*" } : MonitorInfo.All().Select(delegate(MonitorInfo m) { return m.Id; }).ToList();
@@ -620,13 +976,14 @@ namespace WpMotor
         // ---- genel kısayollar ----
         public event Action<int> Hotkey;
         /// <summary>Başka bir uygulamanın tuttuğu için alınamayan kısayollar.</summary>
-        public volatile string HotkeyError;
-        bool hotkeys;
+        public volatile string[] HotkeysTaken = new string[0];
+        Dictionary<string, string> hotkeys; // son kaydedilen; ayar her değişiklikte yeni sözlük olur
         void SyncHotkeys()
         {
-            if (hotkeys == set.Hotkeys) return;
-            hotkeys = set.Hotkeys;
-            HotkeyError = host.SetHotkeys(hotkeys);
+            Dictionary<string, string> want = set.Shortcuts;
+            if (hotkeys == want || hotkeys == null && want.Count == 0) return;
+            hotkeys = want;
+            HotkeysTaken = host.SetHotkeys(want);
         }
 
         void UploadAudio()
@@ -663,23 +1020,33 @@ namespace WpMotor
         {
             SceneProgram p = Program(d);
             if (p.Error != null) return;
-            if (t.Inst == null || t.Inst.P != p || t.Inst.Time > 5400 && PlayOn(t.M.Id) == null)
+            bool fresh = false, span = Spans(d);
+            if (t.Inst == null || t.Inst.P != p || span && spanTime < t.Inst.Time - 1 || t.Inst.Time > 5400 && d.FileKind != "video"
+                && PlayOn(t.M.Id) == null)
             {
                 // Sahne değişimi (ve kayan nokta hassasiyeti için 90 dakikada bir yenileme) yumuşak geçişle.
                 if (t.Old != null) t.Old.Dispose();
                 t.Old = t.Inst != null && t.Inst.Output != 0 ? t.Inst : null;
                 t.Inst = new SceneInst(p);
+                fresh = true;
                 t.FadeT = t.Old != null ? 0 : 9;
+                t.FadeLen = set.FadeTime;
+                t.FadeKind = FadeKind(t.M.Id);
                 t.MsN = 0;
                 t.MsSum = 0;
             }
-            SyncMedia(t.Inst);
+            SyncMedia(t.Inst, dt > 0, true);
             FrameInput f = BaseInput();
             Cursor(t, ref f, dt);
             Play game = PlayOn(t.M.Id);
             if (game != null && d.Game != game.G.Id)
             {
                 CloseGame(); // sahne değişti
+                game = null;
+            }
+            if (span && game != null)
+            {
+                CloseGame();
                 game = null;
             }
             Func<string, float[]> values = Values(d.Id);
@@ -690,8 +1057,9 @@ namespace WpMotor
                 StepGame(game, t.Covered || Locked || host.DisplayOff, dt);
                 flow = game.Paused ? 0 : dt * game.G.Flow;
                 if (game.G is Drive) values = Steer(game.G, d.Id, ref f);
+                else if (game.G is Flight) values = Even(d.Id);
             }
-            GL.wglMakeCurrent(t.Dc, rc);
+            GL.Use(t.Dc, rc);
             int prev = t.Qi;
             t.Qi = (t.Qi + 1) & 3;
             if (t.QOn[t.Qi])
@@ -707,15 +1075,27 @@ namespace WpMotor
                     t.QOn[t.Qi] = false;
                 }
             }
-            bool q = !t.QOn[t.Qi];
+            bool q = !t.QOn[t.Qi] && t.Frames % TimeEvery == 0;
             if (q) GL.glBeginQuery(0x88BF, t.Q[t.Qi]);
             int W = t.M.R.W, H = t.M.R.H;
             float sc = d.FileKind == "video" ? 1 : t.Scale;
             int w = Math.Max(64, (int)(W * sc)) , h = Math.Max(36, (int)(H * sc));
-            t.Inst.Render(w, h, flow, ref f, values);
-            if (t.FadeT < 1.6)
+            if (span)
             {
-                t.FadeT += dt;
+                SpanOf(AllScreens(), t.M.R, w, h, ref f);
+                t.Inst.Time = spanTime - flow;
+            }
+            else if (fresh && dt == 0 && d.FileKind == null)
+            {
+                // Dururken seçilen sahne sıfır anında donmasın: açılmış bir hali gösterilir.
+                t.Inst.Time = 20;
+                if (d.Passes.Count > 1)
+                    for (int i = 0; i < 30; i++) t.Inst.Render(w, h, 1 / 30.0, ref f, values);
+            }
+            t.Inst.Render(w, h, flow, ref f, values);
+            if (t.FadeT < t.FadeLen + .1)
+            {
+                t.FadeT += dt > 0 ? dt : Math.Min(.1, now - t.Last); // geçiş sahne dururken de biter
                 lively = now;
             }
             else if (t.Old != null)
@@ -723,9 +1103,15 @@ namespace WpMotor
                 t.Old.Dispose();
                 t.Old = null;
             }
-            Composite(0, t.Inst, t.Old, (float)Math.Min(1, t.FadeT / 1.5), W, H, false);
-            DrawWidgets(0, t.M.Id, t.Inst, t.Old, (float)Math.Min(1, t.FadeT / 1.5), W, H, false, false);
-            DrawGame(0, t.M.Id, d, game, sway, W, H, t.M.Bottom, false);
+            float fade = (float)Math.Min(1, t.FadeT / t.FadeLen);
+            Composite(0, t.Inst, t.Old, fade, W, H, false, t.FadeKind);
+            DrawWidgets(0, t.M.Id, t.Inst, t.Old, fade, W, H, false, false);
+            if (!span) DrawGame(0, t.M.Id, d, game, sway, W, H, t.M.Bottom, false);
+            else
+            {
+                List<GameButton> gone;
+                gameButtons.TryRemove(t.M.Id, out gone);
+            }
             if (q)
             {
                 GL.glEndQuery(0x88BF);
@@ -744,18 +1130,33 @@ namespace WpMotor
         POINT lastPt;
         double moved = -9, lively = -9;
 
-        /// <summary>Akıllı mod: imleç masaüstünde gezerken ya da sahne geçişinde ekranın hızı, yoksa onun 60'a en yakın tam böleni.</summary>
-        double Pace(int hz, bool eco)
+        /// <summary>Ekran hızının verilen hıza en yakın tam böleni; kareler ekranla aynı aralıkta düşer.</summary>
+        static double Near(int hz, double goal) { return hz / Math.Max(1, Math.Round(hz / goal)); }
+
+        /// <summary>En yüksek hız. Akıllı modda (-1) imleç masaüstünde gezerken, geçişte, oyunda ve videoda 60 dolayı.</summary>
+        internal static double Pace(int choice, int hz, bool eco)
         {
-            double f = set.Fps > 0 ? set.Fps : set.Fps == 0 || now - lively < 1.5 ? hz : hz / Math.Max(1, Math.Round(hz / 60.0));
+            double f = choice > 0 ? choice : choice == 0 ? hz : Near(hz, 60);
             return eco ? Math.Min(f, 24) : f;
+        }
+
+        /// <summary>Masaüstüne dokunulmazken hız. Yükün çoğu kareyi ekrana vermekte olduğundan akıllı mod burada 30 dolayına iner.</summary>
+        internal static double Calm(int choice, int hz, bool eco)
+        {
+            return choice >= 0 ? Pace(choice, hz, eco) : eco ? Math.Min(Near(hz, 30), 24) : Near(hz, 30);
+        }
+
+        /// <summary>Bir ekranın hızı. own: sahnenin kendi istediği üst sınır, 0 yoksa.</summary>
+        internal static double RateOf(double top, double calm, double own, bool covered, bool busy)
+        {
+            return covered ? Math.Min(top, CoveredFps) : busy ? top : own > 0 ? Math.Min(calm, own) : calm;
         }
 
         void Cursor(Target t, ref FrameInput f, double dt)
         {
             POINT p;
             Win.GetCursorPos(out p);
-            RECT r = t.M.R;
+            RECT r = set.SameOnAll && set.Span && targets.Count > 1 && CanSpan(t.Inst.P.Def) ? AllScreens() : t.M.R;
             float x = (p.X - r.L) / (float)r.W, y = 1 - (p.Y - r.T) / (float)r.H;
             if (p.X != lastPt.X || p.Y != lastPt.Y)
             {
@@ -800,7 +1201,7 @@ namespace WpMotor
 
         void Adapt(Target t, bool eco)
         {
-            if (t.MsN < 5) return;
+            if (t.MsN < 3) return;
             t.Ms = t.MsSum / t.MsN;
             t.MsN = 0;
             t.MsSum = 0;
@@ -821,7 +1222,10 @@ namespace WpMotor
         {
             stats = targets.Select(delegate(Target t)
             {
-                string st = Paused ? L.T("Duraklatıldı") : all ? (onBattery ? L.T("Pil: duraklatıldı") : L.T("Duraklatıldı")) : t.Covered
+                RuleState r = rules;
+                string st = Paused ? L.T("Duraklatıldı") : r.Stop
+                    || r.Pause ? (r.App != null ? L.F("{0} açık: duraklatıldı", r.App) : L.T("Tam ekran oyun: duraklatıldı")) : all
+                    ? (onBattery ? L.T("Pil: duraklatıldı") : L.T("Duraklatıldı")) : t.Covered
                     && set.CoverPause ? L.T("Üstü kapalı: çizim yok") : null;
                 return new ScreenStat
                 {
@@ -840,9 +1244,22 @@ namespace WpMotor
             if (s.Fbo != 0) GL.glDeleteFramebuffers(1, ref s.Fbo);
             if (s.Pbo != 0) GL.glDeleteBuffers(1, ref s.Pbo);
         }
+
+        void DropSlot(string key)
+        {
+            FreeSlot(slots[key]);
+            slots.Remove(key);
+        }
+
+        /// <summary>Küçük resmi istenen sahneler (galeride görünenler ve seçili olan); null: hepsi. Yerine yenisi konur, içi değiştirilmez.</summary>
+        public volatile HashSet<string> Wanted;
+        readonly ConcurrentQueue<string> redo = new ConcurrentQueue<string>();
+        /// <summary>Arayüzde resmi kalmadı; donmuş olsa da yeniden çizilir.</summary>
+        public void Redraw(string id) { redo.Enqueue(id); }
+
         bool DrawSlots()
         {
-            GL.wglMakeCurrent(baseDc, rc);
+            GL.Use(baseDc, rc);
             bool aud = false;
             if (draftNew)
             {
@@ -859,11 +1276,7 @@ namespace WpMotor
                 {
                     SceneProgram old;
                     Slot s;
-                    if (slots.TryGetValue(DraftKey, out s))
-                    {
-                        FreeSlot(s);
-                        slots.Remove(DraftKey);
-                    }
+                    if (slots.TryGetValue(DraftKey, out s)) { DropSlot(DraftKey); }
                     if (programs.TryGetValue(DraftKey, out old))
                     {
                         old.Dispose();
@@ -874,11 +1287,14 @@ namespace WpMotor
                 Action<string> r = DraftResult;
                 if (r != null && d != null) r(err);
             }
-            foreach (string gone in slots.Keys.Where(delegate(string k) { return k != DraftKey && Find(k) == null; }).ToList())
+            string again;
+            while (redo.TryDequeue(out again))
+                if (slots.ContainsKey(again)) DropSlot(again);
+            HashSet<string> want = Wanted;
+            foreach (string gone in slots.Keys.Where(delegate(string k)
             {
-                FreeSlot(slots[gone]);
-                slots.Remove(gone);
-            }
+                return k != DraftKey && (!slots[k].Frozen && want != null && !want.Contains(k) || Find(k) == null);
+            }).ToList()) DropSlot(gone);
             SceneProgram dp;
             programs.TryGetValue(DraftKey, out dp);
             if (dp != null)
@@ -892,6 +1308,7 @@ namespace WpMotor
             bool compiled = false;
             foreach (SceneDef d in scenes)
             {
+                if (want != null && !want.Contains(d.Id)) continue;
                 Slot s;
                 slots.TryGetValue(d.Id, out s);
                 if (s != null && s.Frozen && (s.Def != d || s.Soft != set.Soft))
@@ -914,13 +1331,22 @@ namespace WpMotor
                 if (d.NeedsAudio && d.Id == Focus) aud = true;
                 if (p.Error != null || !DrawSlot(d.Id, p, d.Id == Focus ? 1.0 / 30 : live ? 1.0 / 15 : 1.0 / 60) || live)
                     continue;
-                budget--;
                 s = slots[d.Id];
-                double warm = d.FileKind != null ? 1.2 : d.Passes.Count > 1 ? 5 : .1; // çok geçişli sahnelerin görüntüsü zamanla birikir
-                if (s.Age > warm && s.Sent) Freeze(s, d);
+                // Hata vermeden açılmayan dosya (yanıt vermeyen ağ sürücüsü gibi) iki saniyeden sonra ötekilerin sırasını tutmaz.
+                if (s.Blank < 2 || s.Blank < s.Age) budget--;
+                if (Warm(d, s.Age - s.Blank, s.Blank) && s.Sent) Freeze(s, d);
             }
             FreePrograms(4);
             return aud;
+        }
+
+        /// <summary>
+        /// Küçük resim donabilir mi? drawn: dosyası açıldıktan sonra oynadığı süre, blank: açılmasını beklediği süre.
+        /// Açılmayan dosya yarım dakika beklenir. Çok geçişli sahnelerin görüntüsü zamanla birikir, videonun ilk karesi siyah olabilir.
+        /// </summary>
+        internal static bool Warm(SceneDef d, double drawn, double blank)
+        {
+            return blank > 30 || drawn > (d.FileKind == "video" ? 1.2 : d.Passes.Count > 1 ? 5 : .1);
         }
 
         void Freeze(Slot s, SceneDef d)
@@ -931,6 +1357,8 @@ namespace WpMotor
             FreeSlot(s);
             s.Inst = null;
             s.Fbo = s.Pbo = 0;
+            s.Frame.Drop();
+            s.Frame = new PixelFrame();
         }
         bool DrawSlot(string key, SceneProgram p, double every)
         {
@@ -951,7 +1379,7 @@ namespace WpMotor
                 GL.glBufferData(0x88EB, new IntPtr(ThumbW * ThumbH * 4), IntPtr.Zero, 0x88E1);
                 GL.glBindBuffer(0x88EB, 0);
                 s.Sent = false;
-                s.Age = 0;
+                s.Age = s.Blank = 0;
             }
             if (s.Last >= 0 && now - s.Last < every - .002) return false;
             double dt = s.Last < 0 || now - s.Last > .15 ? .033 : now - s.Last;
@@ -973,7 +1401,15 @@ namespace WpMotor
                 s.Inst = null;
             }
             if (s.Inst == null) s.Inst = new SceneInst(p) { Time = 20 };
-            SyncMedia(s.Inst);
+            // Aynı dosya durmuş masaüstünde de duruyorsa kart onu oynatmaz: çözücü ortaktır, masaüstündeki de ilerlerdi.
+            Media m = s.Inst.Media; // ilk çağrıda henüz bilinmez; o kare de oynatılmaz
+            SyncMedia(s.Inst, !resting || m != null && !targets.Any(delegate(Target t) { return t.Inst != null && t.Inst.Media == m; }), false);
+            m = s.Inst.Media;
+            if (m != null && m.Ready == 0 && m.Error == null)
+            {
+                s.Blank = s.Age;
+                if (!Warm(p.Def, 0, s.Blank)) s.Sent = false; // giden kareler boştu
+            }
             FrameInput f = BaseInput();
             f.Cx = .5f + .3f * (float)Math.Sin(now * .5);
             f.Cy = .5f + .22f * (float)Math.Sin(now * .83);
@@ -1008,7 +1444,7 @@ namespace WpMotor
 
         // ---- son işlem ----
         const string BlitFs = @"#version 330 core
-uniform sampler2D uSrc,uPrev; uniform float uFade,uFlip,uSeed,uSoft; uniform vec2 uSrcSize,uDst; out vec4 o;
+uniform sampler2D uSrc,uPrev; uniform int uKind; uniform float uFade,uFlip,uSeed,uSoft; uniform vec2 uSrcSize,uDst; out vec4 o;
 float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 vec3 cubic(sampler2D s, vec2 uv, vec2 sz){ // 5 örnekli Catmull-Rom
   vec2 p=uv*sz, c=floor(p-.5)+.5, f=p-c;
@@ -1021,9 +1457,16 @@ vec3 soften(vec2 uv){ // yakın bulanıklık kenarları, geniş olan parlaklığ
   for(int i=0;i<14;i++){ float f=(float(i)+.5)/14., t=float(i)*2.39996+a0; vec2 d=vec2(cos(t),sin(t))*sqrt(f)/uDst; float k=1.-.65*f; a+=min(texture(uSrc,uv+d*R).rgb,4.)*k; w+=k; b+=min(texture(uSrc,uv+d*R*6.).rgb,4.); }
   vec3 c=mix(a/w,b/14.,.34*uSoft); return mix(c,c*.90+.035,uSoft*.55); }
 void main(){
-  vec2 uv=gl_FragCoord.xy/uDst; if(uFlip>.5) uv.y=1.-uv.y;
+  vec2 uv=gl_FragCoord.xy/uDst, pv; if(uFlip>.5) uv.y=1.-uv.y; pv=uv; float t=smoothstep(0.,1.,uFade); bool slide=uKind==4&&uFade<1.;
+  if(slide){ pv.x+=t; uv.x-=1.-t; } // yeni sahne sağdan girer, eskisi soldan çıkar
   vec3 c = uSoft>.01 ? soften(uv) : uSrcSize.x<uDst.x-1. ? cubic(uSrc,uv,uSrcSize) : texture(uSrc,uv).rgb;
-  if(uFade<1.){ float n=.5+.25*sin(uv.x*3.1+uv.y*2.3)+.25*sin(uv.y*4.7-uv.x*2.9); float e=smoothstep(0.,1.,clamp(uFade*1.6-n*.6,0.,1.)); c=mix(texture(uPrev,uv).rgb,c,e); }
+  if(uFade<1.&&uKind>0){ vec2 g=gl_FragCoord.xy; float A=uDst.x/uDst.y, e; vec3 p=texture(uPrev,pv).rgb;
+    if(uKind==1){ c=t<.5?p*(1.-2.*t):c*(2.*t-1.); }
+    else if(uKind==2){ e=smoothstep(-.12,.12,uFade*1.3-.15-(uv.x*.85+uv.y*.15)); c=mix(p,c,e); }
+    else if(uKind==3){ float r=length((uv-.5)*vec2(A,1.))/length(vec2(A,1.)*.5); e=smoothstep(-.07,.07,t*1.16-.08-r); c=mix(p,c,e); }
+    else if(uKind==4){ if(uv.x<0.) c=p; }
+    else { float k=max(3.,uDst.y/270.); e=smoothstep(-.10,.10,t*1.2-.10-(h(floor(g/k))*.75+.25*h(floor(g/(k*7.))))); c=mix(p,c,e); } }
+  else if(uFade<1.){ float n=.5+.25*sin(uv.x*3.1+uv.y*2.3)+.25*sin(uv.y*4.7-uv.x*2.9); float e=smoothstep(0.,1.,clamp(uFade*1.6-n*.6,0.,1.)); c=mix(texture(uPrev,uv).rgb,c,e); }
   float s=uSeed; c+=(h(gl_FragCoord.xy+s)+h(gl_FragCoord.xy+s+71.7)-1.)/255.; // renk basamaklarını gizleyen titreşim
   o=vec4(c,1.);
 }";
@@ -1039,7 +1482,7 @@ void main(){
             return l;
         }
 
-        void Composite(uint fbo, SceneInst a, SceneInst old, float fade, int W, int H, bool flip)
+        void Composite(uint fbo, SceneInst a, SceneInst old, float fade, int W, int H, bool flip, int kind = 0)
         {
             GL.glBindFramebuffer(GL.FB, fbo);
             GL.glViewport(0, 0, W, H);
@@ -1049,12 +1492,92 @@ void main(){
             GL.Bind(1, old != null ? old.Output : a.Output);
             GL.glUniform1i(B("uPrev"), 1);
             GL.glUniform1f(B("uFade"), old != null ? fade : 1);
+            GL.glUniform1i(B("uKind"), kind);
             GL.glUniform1f(B("uFlip"), flip ? 1 : 0);
             GL.glUniform2f(B("uSrcSize"), a.W, a.H);
             GL.glUniform2f(B("uDst"), W, H);
             GL.glUniform1f(B("uSeed"), (float)(now * 60 % 97));
             GL.glUniform1f(B("uSoft"), set.Soft);
             GL.glDrawArrays(4, 0, 3);
+        }
+
+        /// <summary>
+        /// Sıradaki boy ya da son boydan sonra kullanıcının en büyük ekranı sürücüyü sıfırlatacak kadar uzun sürer mi? Windows iki saniye bekler;
+        /// ekrandaki kare slow'un iki katını (0,8 saniye) geçmemeli.
+        /// </summary>
+        internal static bool TooHeavy(double ms, int w, long screen, double slow)
+        {
+            double grow = w < 960 ? 6 : Math.Max(6, screen / (960.0 * 540));
+            return ms * grow > slow * 2;
+        }
+
+        /// <summary>
+        /// Karelerin ortanca süresi: bilgisayar meşgulken tek bir kare takılınca sağlam sahne ağır sayılmasın. İlk kare sayılmaz, sürücü daha
+        /// programı hazırlıyor olabilir. Sonraki karelerden biri slow'u geçerse sürücüyü korumak için hemen durur ve o kareyi döndürür.
+        /// </summary>
+        internal static double FrameTime(int count, double slow, Func<double> draw)
+        {
+            Stopwatch all = Stopwatch.StartNew();
+            double first = draw();
+            var l = new List<double>();
+            while (l.Count < count - 1 && all.ElapsedMilliseconds < 5000)
+            {
+                double ms = draw();
+                if (ms > slow) return ms;
+                l.Add(ms);
+            }
+            if (l.Count == 0) return first;
+            l.Sort();
+            return l[l.Count / 2];
+        }
+
+        /// <summary>
+        /// Deneme sürecinde sahneyi küçükten büyüğe çizer; ağır sahne ekran kartını kilitlemeden, daha küçük boyda yakalanır.
+        /// "tamam ms", "agir", "derlenmedi neden" ya da "sifirlandi" döner; ms 1080p'deki kare süresidir.
+        /// </summary>
+        internal string TryOut(SceneDef d, Dictionary<string, float[]> values, string png, double slow, long screen)
+        {
+            InitGl();
+            SceneProgram p = SceneProgram.Compile(d);
+            if (p.Error != null) return "derlenmedi " + p.Error;
+            Func<string, float[]> v = delegate(string n)
+            {
+                float[] o;
+                return values != null && values.TryGetValue(n, out o) ? o : null;
+            };
+            FrameInput f = BaseInput();
+            f.Cx = f.Cy = .5f;
+            SceneInst i = null;
+            double ms = 0;
+            int[] sizes = { 96, 240, 480, 960 };
+            foreach (int w in sizes)
+            {
+                int h = w * 9 / 16;
+                i = new SceneInst(p) { Time = 20 };
+                var one = new Stopwatch();
+                ms = FrameTime(w == 960 ? 90 : 4, slow, delegate
+                {
+                    one.Restart();
+                    i.Render(w, h, 1 / 60.0, ref f, v);
+                    GL.glFinish();
+                    return one.Elapsed.TotalMilliseconds;
+                });
+                if (ms > slow || TooHeavy(ms, w, screen, slow)) return "agir";
+            }
+            if (GL.glGetGraphicsResetStatusARB != null && GL.glGetGraphicsResetStatusARB() != 0) return "sifirlandi";
+            uint fbo, tex = GL.Tex(960, 540, GL.RGBA8, GL.RGBA, GL.UBYTE, IntPtr.Zero, true, false, false);
+            GL.glGenFramebuffers(1, out fbo);
+            GL.glBindFramebuffer(GL.FB, fbo);
+            GL.glFramebufferTexture2D(GL.FB, 0x8CE0, GL.TEX2D, tex, 0);
+            Composite(fbo, i, null, 1, 960, 540, true);
+            using (var b = new Bitmap(960, 540, PixelFormat.Format32bppRgb))
+            {
+                var l = b.LockBits(new Rectangle(0, 0, 960, 540), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                GL.glReadPixels(0, 0, 960, 540, GL.BGRA, GL.UBYTE, l.Scan0);
+                b.UnlockBits(l);
+                b.Save(png, ImageFormat.Png);
+            }
+            return "tamam " + (ms * 4).ToString("0.0", CultureInfo.InvariantCulture);
         }
 
         // ---- ekrana çıkmadan sahneyi PNG'ye çizer (test) ----
@@ -1075,7 +1598,7 @@ void main(){
             }
             else
             {
-                SyncMedia(i);
+                SyncMedia(i, true, false);
                 if (i.Media != null) Thread.Sleep(1200);
             }
             if (d.NeedsAudio || set.Widgets.Any(Lively))
@@ -1113,8 +1636,14 @@ void main(){
                     GL.glBeginQuery(0x88BF, q);
                 }
                 if (demo != null && demo.G is Drive) v = Steer(demo.G, d.Id, ref f);
+                else if (demo != null && demo.G is Flight) v = Even(d.Id);
                 i.Render(w, h, 1 / 60.0, ref f, v);
-                if (i.Media != null) Thread.Sleep(12);
+                if (i.Media != null)
+                {
+                    Thread.Sleep(12);
+                    now += 1 / 60.0;
+                    i.Media.Tick(now, true);
+                }
             }
             GL.glEndQuery(0x88BF);
             GL.glGetQueryObjectui64v(q, 0x8866, out ns);

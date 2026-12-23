@@ -26,6 +26,8 @@ $secenek = @(
   "/resource:$kok\src\pencere.xaml,pencere.xaml"
   "/resource:$kok\dil\en.json,en.json"
   "/resource:$kok\src\wpmotor.ico,wpmotor.ico"
+  "/resource:$kok\docs\yapay-zeka-rehberi.md,rehber.tr.md"
+  "/resource:$kok\docs\ai-scene-guide.md,rehber.en.md"
 )
 $secenek += $net | ForEach-Object { "/reference:$fw\$_" }
 $secenek += $winrt | ForEach-Object { "/reference:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }
@@ -37,7 +39,7 @@ if ($Test) {
   $cikti = "$kok\cikti\testler.exe"
   $secenek += '/target:exe', '/main:WpMotor.Testler'
   $secenek += "/resource:$kok\kurulum\kurulum.xaml,kurulum.xaml"
-  $kaynak += $kurulum + "$kok\tests\Testler.cs"
+  $kaynak += $kurulum + @(Get-ChildItem "$kok\tests\*.cs" | ForEach-Object { $_.FullName })
 } elseif ($Paket) {
   # Sürüm tek yerde, src\App.cs içinde durur.
   $surum = [regex]::Match([IO.File]::ReadAllText("$kok\src\App.cs"), 'AssemblyVersion\("(\d+\.\d+\.\d+)').Groups[1].Value

@@ -28,30 +28,43 @@ namespace WpMotor
         Application app;
         bool quitting, filling;
         string monitor, sceneId;
-        readonly Dictionary<string, WriteableBitmap> bmp = new Dictionary<string, WriteableBitmap>();
         readonly Dictionary<string, Border> cards = new Dictionary<string, Border>();
         readonly Dictionary<string, TextBlock> badges = new Dictionary<string, TextBlock>();
-        readonly Dictionary<string, string> errors = new Dictionary<string, string>();
+        readonly Dictionary<string, string> errors = new Dictionary<string, string>(), mediaErrors = new Dictionary<string, string>();
         DispatcherTimer save, compile, tick;
+        DateTime complained;
         System.Drawing.Icon icon;
-        readonly Dictionary<string, Button> stars = new Dictionary<string, Button>();
+        readonly Dictionary<string, Button> stars = new Dictionary<string, Button>(), cardButtons = new Dictionary<string, Button>();
 
         T F<T>(string n) where T : class { return w == null ? null : w.FindName(n) as T; }
         Brush Br(string k) { return (Brush)w.FindResource(k); }
 
-        public static int Run(EventWaitHandle ev, bool hidden, string file)
+        public static int Run(EventWaitHandle ev, bool hidden, string file, bool safe, bool paused)
         {
+            bool failed = !safe && StartGuard.Enter();
             var u = new Ui { app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown } };
             u.app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
             {
                 e.Handled = true;
+                Log.Write("arayüz", e.Exception);
+                if (DateTime.UtcNow - u.complained < TimeSpan.FromMinutes(1)) return; // yinelenen hata pencere yağdırmasın
+                u.complained = DateTime.UtcNow;
                 MessageBox.Show(e.Exception.Message, "WP MOTOR");
+            };
+            u.app.SessionEnding += delegate
+            {
+                if (!u.safe) StartGuard.Passed(); // bilgisayar kapanıyor; yarım kalmış açılış sayılmaz
+                u.TrySave();
             };
             u.set = Settings.Load();
             L.Init(u.set.Lang);
-            u.eng = new Engine(u.set);
+            u.eng = new Engine(u.set) { Paused = paused };
+            u.eng.Settled += StartGuard.Passed;
+            u.eng.Stuck += delegate { u.UiRun(u.StartOver); };
+            u.eng.GaveUp += delegate { u.UiRun(u.Halt); };
             u.Shell();
-            u.StartAll();
+            u.SettingsNote();
+            u.Begin(safe, failed);
             Handoff.Take(); // yarım kalmış bir istek sonradan açılmasın
             Listen(ev, delegate { u.app.Dispatcher.BeginInvoke(new Action(u.Called)); });
             using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Handoff.QuitEvent)) // kurulum dosyaları değiştirecek
@@ -90,14 +103,18 @@ namespace WpMotor
         /// <summary>Gezginden gelen fotoğrafı ya da videoyu pencereyi açmadan bütün ekranlara koyar.</summary>
         void Wallpaper(string file)
         {
-            string x = Path.GetExtension(file).ToLowerInvariant();
-            string id = Registration.Videos.Contains(x) ? "video" : Registration.Photos.Contains(x) ? "foto" : null;
-            if (id == null || !File.Exists(file))
+            if (ScenePack.Is(file) && File.Exists(file))
+            {
+                Show();
+                ImportScene(file); // yabancı kod: önce denenir, sonra sorulur
+                return;
+            }
+            string id = File.Exists(file) ? AddToLibrary(new[] { file }) : null;
+            if (id == null)
             {
                 tray.ShowBalloonTip(5000, "WP MOTOR", L.F("Bu dosya duvar kağıdı yapılamıyor: {0}", Path.GetFileName(file)), WF.ToolTipIcon.None);
                 return;
             }
-            set.SetFile(id, file);
             foreach (string m in MonitorInfo.All().Select(delegate(MonitorInfo q) { return q.Id; }).Concat(new[] { "*" }))
                 set.SetScene(m, id);
             sceneId = id;
@@ -110,6 +127,31 @@ namespace WpMotor
             });
         }
 
+        readonly HashSet<string> told = new HashSet<string>();
+        /// <summary>Açılamayan dosya bir kez bildirilir: video yeniden denendikçe hata düzelip yineleyebilir.</summary>
+        bool FirstTime(string id)
+        {
+            string f;
+            set.Files.TryGetValue(id, out f);
+            return told.Add(id + "|" + f);
+        }
+
+        string Name(string scene)
+        {
+            SceneDef d = eng.Find(scene);
+            return d != null ? d.Title : scene;
+        }
+
+        /// <summary>asked: kullanıcı --guvenli ile açtı, failed: önceki açılışlar çizime varamadı.</summary>
+        void Begin(bool asked, bool failed)
+        {
+            if (start == null) start = StartAll;
+            safe = asked || failed;
+            if (safe) SafeMode(failed, start);
+            else start();
+        }
+        Action start, leave; // testler gerçek motoru başlatmaz, uygulamayı kapatmaz
+
         void StartAll()
         {
             eng.Start();
@@ -117,6 +159,9 @@ namespace WpMotor
             Sys.Start(set);
             Music.Start(set);
             Controls.Start(set);
+            Care.Hold = delegate { return eng.Locked || eng.GameOpen; };
+            Feeds.Start(set);
+            LayoutClock();
         }
 
         /// <summary>Pencere kapalıyken de yaşayan parça: bildirim simgesi, zamanlayıcılar ve motor olayları.</summary>
@@ -136,6 +181,7 @@ namespace WpMotor
                 if (w != null) eng.SetDraft(editId ?? "taslak", F<TextBox>("Kod").Text);
             });
             tick = Timer(500, delegate { Status(); });
+            StableDisplays();
             wMon = WMonitor().Id;
             undoNow = LayoutState();
 
@@ -158,6 +204,16 @@ namespace WpMotor
                     if (w != null && id == sceneId) Inspector();
                 });
             };
+            eng.MediaError += delegate(string id, string e)
+            {
+                UiRun(delegate
+                {
+                    mediaErrors[id] = e;
+                    if (w != null && id == sceneId) Inspector();
+                    else if (w == null && e != null && FirstTime(id))
+                        Balloon(L.F("{0} gösterilemiyor: {1}", Name(id), e), Show);
+                });
+            };
             eng.DraftResult += delegate(string e)
             {
                 InWindow(delegate { DraftResult(e); });
@@ -176,7 +232,8 @@ namespace WpMotor
             {
                 UiRun(delegate
                 {
-                    if (id == 1) TogglePause();
+                    if (id == 4) Show();
+                    else if (id == 1) TogglePause();
                     else if (id == 2)
                     {
                         eng.Next();
@@ -190,6 +247,7 @@ namespace WpMotor
                 UiRun(delegate { FocusDone(id, rest); });
             };
             DesktopEvents();
+            UpdateTimer();
 
             eng.Locked = DesktopHost.SessionLocked(); // kilitliyken başlatılmış olabilir
             Microsoft.Win32.SystemEvents.SessionSwitch += delegate(object s, Microsoft.Win32.SessionSwitchEventArgs e)
@@ -205,17 +263,26 @@ namespace WpMotor
 
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += delegate(object s, Microsoft.Win32.UserPreferenceChangedEventArgs e)
             {
-                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && set.Theme == "") UiRun(FollowTheme);
+                if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && set.Theme == "" || Theme.SystemContrast() != Theme.Contrast
+                    || Theme.Contrast && e.Category == Microsoft.Win32.UserPreferenceCategory.Color)
+                    UiRun(FollowTheme);
             };
 
+            MonitorInfo.Identified += delegate { UiRun(ScreensChanged); };
             Theme.Init(set.Theme);
-            List<MonitorInfo> ms = MonitorInfo.All();
-            monitor = (ms.FirstOrDefault(delegate(MonitorInfo m) { return m.Primary; }) ?? ms.First()).Id;
+            monitor = MonitorInfo.Main(MonitorInfo.All()).Id;
             sceneId = Current();
 
             tray = new WF.NotifyIcon { Icon = SmallIcon(), Text = "WP MOTOR", Visible = true };
             TrayMenu();
             tray.MouseClick += delegate(object s, WF.MouseEventArgs e) { if (e.Button == WF.MouseButtons.Left) Show(); };
+            tray.BalloonTipClicked += delegate
+            {
+                Action a = balloonAct;
+                balloonAct = null;
+                if (a != null) a();
+            };
+            tray.BalloonTipClosed += delegate { balloonAct = null; };
         }
 
         // ---- ekran başına açma kapama ----
@@ -245,8 +312,20 @@ namespace WpMotor
             if (navs["ekran"].IsChecked == true) AyarYenile();
         }
 
+        /// <summary>Eski ekran adlarıyla yazılmış ayarlar, ekran takılı olduğu ilk anda kalıcı kimliğine taşınır.</summary>
+        void StableDisplays()
+        {
+            if (!set.MoveDisplays(MonitorInfo.All().Select(delegate(MonitorInfo m)
+            {
+                return new KeyValuePair<string, string>(m.Dev, m.Id);
+            }))) return;
+            Widgets.Touch();
+            Later();
+        }
+
         void ScreensChanged()
         {
+            StableDisplays();
             List<MonitorInfo> l = MonitorInfo.All();
             if (l.Count == 0) return;
             if (l.All(delegate(MonitorInfo m) { return m.Id != monitor; })) monitor = l[0].Id;
@@ -280,6 +359,7 @@ namespace WpMotor
         /// <summary>Pencereyi kurar. Kapanınca Release ile bütünüyle bırakılır; bellek geri döner.</summary>
         void Build()
         {
+            Memory.Keep();
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("pencere.xaml"))
                 using (var r = new StreamReader(s)) w = (Window)XamlReader.Parse(Theme.Xaml(L.Xaml(r.ReadToEnd())));
             Window own = w;
@@ -336,21 +416,22 @@ namespace WpMotor
             F<Button>("Kapat").Click += delegate { w.Close(); };
             F<Button>("Duraklat").Click += delegate { TogglePause(); };
             F<Button>("Duraklat").Content = eng.Paused ? L.T("Devam et") : L.T("Duraklat");
-            foreach (string n in new[] { "SekGaleri", "SekWidget", "SekKod", "SekAyar" })
+            foreach (string n in new[] { "SekGaleri", "SekWidget", "SekYz", "SekKod", "SekAyar" })
                 F<RadioButton>(n).Checked += delegate { Page(); };
             F<ScrollViewer>("Kaydir").SizeChanged += delegate(object s, SizeChangedEventArgs e)
             {
                 F<UniformGrid>("Kartlar").Columns = Math.Max(2, (int)((e.NewSize.Width - 26) / 262));
             };
+            F<ScrollViewer>("Kaydir").ScrollChanged += delegate { if (w == own) See(); }; // boy ve kart sayısı değişince de gelir
             w.DragOver += delegate(object s, DragEventArgs e)
             {
-                e.Effects = Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Effects = DropList(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
                 e.Handled = true;
             };
             w.Drop += delegate(object s, DragEventArgs e)
             {
-                string f = Dropped(e);
-                if (f != null) UseFile(f);
+                string[] f = DropList(e);
+                if (f.Length > 0) UseFiles(f);
             };
 
             var same = F<CheckBox>("Ayni");
@@ -363,6 +444,15 @@ namespace WpMotor
                     foreach (MonitorInfo m in MonitorInfo.All()) set.SetScene(m.Id, sceneId);
                 Changed();
             };
+            var span = F<CheckBox>("Yay");
+            span.Click += delegate
+            {
+                set.Span = span.IsChecked == true;
+                eng.Nudge();
+                Later();
+            };
+            F<Button>("DosyaEkle").Click += delegate { PickNew(null); };
+            F<Button>("DosyaKaldir").Click += delegate { DropOwn(); };
             var run = F<CheckBox>("Calistir");
             run.Click += delegate { RunOn(monitor, run.IsChecked == true); };
             F<Button>("Sifirla").Click += delegate
@@ -375,6 +465,8 @@ namespace WpMotor
             };
             F<Button>("KodAc").Click += delegate { OpenEditor(eng.Find(sceneId)); };
             F<Button>("DosyaSec").Click += delegate { Pick(); };
+            LibraryBox();
+            BandButtons();
             sceneId = Current();
             Editor();
             GalleryBar();
@@ -403,16 +495,22 @@ namespace WpMotor
             w = null;
             page = null;
             havaDurum = null;
+            smartNote = null;
+            answer = null;
+            keyNotes.Clear();
             wHava = null;
             konumAc = null;
             usage = null;
+            StopCare();
             pvBmp = null;
             mapKey = null;
             editId = null;
             editPath = null;
             dirty = false;
-            bmp.Clear();
+            ForgetThumbs();
             cards.Clear();
+            cardButtons.Clear();
+            titles.Clear();
             badges.Clear();
             stars.Clear();
             frames.Clear();
@@ -420,10 +518,9 @@ namespace WpMotor
             // Kapanış olayları bittikten sonra: görsel ağaç ve bit eşlemleri sonlandırıcılarla birlikte gider.
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
             {
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
+                if (w != null) return;
+                Memory.Rest();
+                Memory.RestSoon(8); // galerinin tamponlarını motor az sonra bırakır
             }));
         }
 
@@ -465,9 +562,43 @@ namespace WpMotor
         {
             if (w == null) return;
             bool seen = w.IsVisible && w.WindowState != WindowState.Minimized;
-            eng.ThumbsOn = seen && F<RadioButton>("SekAyar").IsChecked != true; // ayarlarda canlı görüntü yok
+            eng.ThumbsOn = seen && F<RadioButton>("SekAyar").IsChecked != true && F<RadioButton>("SekYz").IsChecked != true; // canlı görüntü yok
             if (seen) tick.Start();
             else tick.Stop();
+        }
+
+        /// <summary>Doluysa program kapanınca bu seçeneklerle yenisi başlatılır (App.Main).</summary>
+        internal static string Again;
+
+        /// <summary>
+        /// Sürücü güncellendikten sonra çizim bu süreçte geri gelmiyor. Pencere açıkken beklenir, yazılan bir şey yarım kalmasın;
+        /// bir sonraki başarısız denemede yine sorulur. Kısa süre önce de yeniden başlatıldıysa işe yaramamıştır; durulur.
+        /// </summary>
+        void StartOver()
+        {
+            if (quitting || eng.Halted) return;
+            if (!StartGuard.MayRelaunch(DateTime.UtcNow))
+            {
+                Halt();
+                return;
+            }
+            if (w != null) return;
+            if (!StartGuard.Relaunching(DateTime.UtcNow))
+            {
+                Halt();
+                return;
+            }
+            Again = "--gizli" + (eng.Paused ? " --durakli" : "");
+            (leave ?? Leave)();
+        }
+
+        void Leave()
+        {
+            quitting = true;
+            tray.Visible = false;
+            TrySave();
+            eng.Stop();
+            app.Shutdown();
         }
 
         void Quit()
@@ -475,11 +606,8 @@ namespace WpMotor
             if (dirty && MessageBox.Show(L.T("Düzenleyicide kaydedilmemiş değişiklik var. Yine de çıkılsın mı?"), "WP MOTOR",
                 MessageBoxButton.YesNo) != MessageBoxResult.Yes)
                 return;
-            quitting = true;
-            tray.Visible = false;
-            TrySave();
-            eng.Stop();
-            app.Shutdown();
+            if (!safe) StartGuard.Passed(); // güvenli moddan çıkmak, sorunun geçtiğini göstermez
+            Leave();
         }
 
         void TogglePause()
@@ -505,7 +633,14 @@ namespace WpMotor
         {
             Track();
             try { set.Save(); }
-            catch (Exception e) { if (w != null) F<TextBlock>("Durum").Text = L.T("Ayarlar kaydedilemedi: ") + e.Message; }
+            catch (Exception e)
+            {
+                string why = e.Message;
+                Log.Write("ayar kaydı", e);
+                Tell("kayit", delegate { return L.T("Ayarlar kaydedilemedi: ") + why; }, delegate { return L.T("Yeniden dene"); }, TrySave, false);
+                return;
+            }
+            Untell("kayit");
         }
 
         void Later()
@@ -539,11 +674,12 @@ namespace WpMotor
         void Page()
         {
             bool g = F<RadioButton>("SekGaleri").IsChecked == true, k = F<RadioButton>("SekKod").IsChecked == true,
-                a = F<RadioButton>("SekWidget").IsChecked == true;
+                a = F<RadioButton>("SekWidget").IsChecked == true, y = F<RadioButton>("SekYz").IsChecked == true;
             F<Grid>("SayfaGaleri").Visibility = g ? Visibility.Visible : Visibility.Collapsed;
             F<Grid>("SayfaKod").Visibility = k ? Visibility.Visible : Visibility.Collapsed;
-            F<Grid>("SayfaAyar").Visibility = !g && !k && !a ? Visibility.Visible : Visibility.Collapsed;
+            F<Grid>("SayfaAyar").Visibility = !g && !k && !a && !y ? Visibility.Visible : Visibility.Collapsed;
             F<Grid>("SayfaWidget").Visibility = a ? Visibility.Visible : Visibility.Collapsed;
+            F<Grid>("SayfaYz").Visibility = y ? Visibility.Visible : Visibility.Collapsed;
             WPreview();
             Visible();
             if (!k) eng.SetDraft(null, null);
@@ -551,29 +687,7 @@ namespace WpMotor
             else eng.SetDraft(editId ?? "taslak", F<TextBox>("Kod").Text);
         }
 
-        // ---- canlı görüntüler ----
-        WriteableBitmap Bmp(string id)
-        {
-            WriteableBitmap b;
-            if (!bmp.TryGetValue(id, out b))
-            {
-                b = new WriteableBitmap(Engine.ThumbW, Engine.ThumbH, 96, 96, PixelFormats.Bgr32, null);
-                bmp[id] = b;
-            }
-            return b;
-        }
-
-        void OnThumb(string id, PixelFrame f)
-        {
-            app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
-            {
-                try { if (w != null) Bmp(id).WritePixels(new Int32Rect(0, 0, f.W, f.H), f.Px, f.W * 4, 0); }
-                finally { f.Release(); }
-            }));
-        }
-
-        ImageBrush Live(string id) { return new ImageBrush(Bmp(id)) { Stretch = Stretch.UniformToFill }; }
-
+        // ---- galeri ----
         void Cards()
         {
             var g = F<UniformGrid>("Kartlar");
@@ -581,12 +695,19 @@ namespace WpMotor
             cards.Clear();
             badges.Clear();
             stars.Clear();
+            cardButtons.Clear();
+            titles.Clear();
+            faces.Clear();
+            order.Clear();
             List<SceneDef> list = eng.Scenes.Where(Matches).ToList();
             F<TextBlock>("GaleriBos").Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             foreach (SceneDef d in list)
             {
                 string id = d.Id;
-                var img = new Border { CornerRadius = new CornerRadius(7), Background = Live(id) };
+                // Resim See'de gelir; zaten açık olan hemen konur ki galeri yenilenirken göz kırpmasın.
+                var img = new Border { CornerRadius = new CornerRadius(7), Background = bmp.ContainsKey(id) ? Live(id) : null };
+                faces[id] = img;
+                order.Add(id);
                 var ring = new Border
                 {
                     CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), Padding = new Thickness(2), Child = img,
@@ -600,12 +721,13 @@ namespace WpMotor
                 var badge = new TextBlock { Foreground = Br("Vurgu"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(badge, Dock.Right);
                 line.Children.Add(badge);
-                line.Children.Add(new TextBlock { Text = d.Title, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
+                titles[id] = new TextBlock { Text = d.Title, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis };
+                line.Children.Add(titles[id]);
                 var st = new StackPanel();
                 st.Children.Add(ring);
                 st.Children.Add(line);
                 var b = new Button { Style = (Style)w.FindResource("Kart"), Content = st };
-                AutomationProperties.SetName(b, d.Title);
+                cardButtons[id] = b;
                 b.Click += delegate { Apply(id); };
                 var star = new Button { Style = (Style)w.FindResource("Yildiz") };
                 star.Click += delegate { Favorite(id); };
@@ -630,6 +752,7 @@ namespace WpMotor
                 badges[id] = badge;
             }
             Badges();
+            app.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(See)); // yerleşim bitince
         }
 
         // ---- galeri süzgeci ----
@@ -646,11 +769,7 @@ namespace WpMotor
                 query = box.Text;
                 Cards();
             };
-            F<Border>("Suzgec").Child = Chips(TagNames, Array.IndexOf(TagIds, tag), delegate(int i)
-            {
-                tag = TagIds[i];
-                Cards();
-            });
+            FilterChips();
         }
 
         /// <summary>Arama büyük küçük harfe ve Türkçe harflere takılmasın.</summary>
@@ -663,6 +782,23 @@ namespace WpMotor
                 return i < 0 ? c : to[i];
             }).ToArray());
         }
+        void FilterChips()
+        {
+            F<Border>("Suzgec").Child = Chips(TagNames, Array.IndexOf(TagIds, tag), delegate(int i)
+            {
+                tag = TagIds[i];
+                Cards();
+            });
+        }
+
+        /// <summary>Yeni eklenen sahne süzgeç yüzünden gizli kalmasın.</summary>
+        void ClearFilter()
+        {
+            tag = "";
+            F<TextBox>("Ara").Text = "";
+            FilterChips();
+        }
+
         bool Matches(SceneDef d)
         {
             bool fits = tag == "" || (tag == "favori" ? set.Favs.Contains(d.Id) : d.Tags.Contains(tag) || tag == "kendi" && d.User);
@@ -707,25 +843,34 @@ namespace WpMotor
                     if (set.SceneFor(ms[i].Id) == k.Key) on.Add(L.T("Ekran ") + (i + 1));
                 k.Value.Text = set.SameOnAll ? (set.SceneFor("*") == k.Key ? L.T("Tüm ekranlar") : "") : ms.Count == 1 ? ""
                     : string.Join(", ", on.ToArray());
+                // Halka yalnızca gözle görülür; ekran okuyucu seçili olduğunu ve hangi ekranda durduğunu addan öğrenir.
+                string name = Name(k.Key) + (k.Key == sceneId ? ", " + L.T("seçili") : "") + (k.Value.Text != "" ? ", " + k.Value.Text : "");
+                AutomationProperties.SetName(cardButtons[k.Key], name);
             }
             Map(ms);
         }
 
         void Apply(string id)
         {
+            SceneDef d = eng.Find(id);
+            if (id == "video")
+            {
+                PickNew("video"); // kendi başına gösterecek bir şeyi yok; seçilen video kitaplığa girer
+                return;
+            }
             sceneId = id;
             set.SetScene(Slot, id);
             eng.Focus = id;
             Changed();
             Inspector();
-            SceneDef d = eng.Find(id);
-            if (d != null && d.FileKind == "video" && Engine.FileFor(set, d) == null) Pick();
+            if (d != null && d.Owned == null && d.FileKind == "video" && Engine.FileFor(set, d) == null) Pick();
         }
         string mapKey;
         void Map(List<MonitorInfo> ms)
         {
             var c = F<Canvas>("Harita");
             if (ms.Count == 0) return;
+            SpanBox(ms.Count);
             string key = monitor + set.SameOnAll + string.Join("|", ms.Select(delegate(MonitorInfo m)
             {
                 return m.Id + m.R.L + "," + m.R.T + "," + m.R.W + "," + m.R.H + set.SceneFor(set.SameOnAll ? "*" : m.Id);
@@ -735,6 +880,7 @@ namespace WpMotor
             run.Visibility = ms.Count > 1 && !set.SameOnAll ? Visibility.Visible : Visibility.Collapsed;
             if (key == mapKey) return;
             mapKey = key;
+            onMap = new HashSet<string>(ms.Select(delegate(MonitorInfo m) { return set.SceneFor(set.SameOnAll ? "*" : m.Id); }));
             c.Children.Clear();
             double l = ms.Min(delegate(MonitorInfo m) { return m.R.L; }), t = ms.Min(delegate(MonitorInfo m) { return m.R.T; }),
                 r = ms.Max(delegate(MonitorInfo m)
@@ -774,7 +920,21 @@ namespace WpMotor
                 c.Children.Add(btn);
             }
             c.Height = (bt - t) * k;
+            Watch();
             F<CheckBox>("Ayni").Visibility = ms.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            SpanBox(ms.Count);
+        }
+
+        /// <summary>Yayma yalnızca birden çok ekran aynı sahneyi gösterirken anlamlıdır.</summary>
+        void SpanBox(int screens)
+        {
+            var b = F<CheckBox>("Yay");
+            SceneDef d = eng.Find(sceneId);
+            bool can = d != null && Engine.CanSpan(d);
+            b.Visibility = screens > 1 && set.SameOnAll ? Visibility.Visible : Visibility.Collapsed;
+            b.IsChecked = set.Span && can;
+            b.IsEnabled = can;
+            b.ToolTip = can ? null : L.T("Bu sahne her ekranda ayrı hesaplandığı için yayılamaz.");
         }
 
         // ---- sağ panel ----
@@ -784,25 +944,46 @@ namespace WpMotor
             if (d == null) return;
             filling = true;
             eng.Focus = sceneId;
+            Watch();
             F<TextBlock>("Ad").Text = d.Title;
+            F<TextBlock>("Ad").Visibility = d.Owned != null ? Visibility.Collapsed : Visibility.Visible;
+            var given = F<TextBox>("AdGir");
+            given.Visibility = d.Owned != null ? Visibility.Visible : Visibility.Collapsed;
+            if (!given.IsKeyboardFocused || (string)given.Tag != d.Id) given.Text = d.Title;
+            given.Tag = d.Id;
             F<TextBlock>("Aciklama").Text = d.About;
-            string er;
             var et = F<TextBlock>("SahneHata");
-            bool bad = errors.TryGetValue(d.Id, out er);
-            et.Visibility = bad ? Visibility.Visible : Visibility.Collapsed;
-            if (bad) et.Text = L.T("Bu sahne derlenemedi: ") + er.Split('\n')[0];
+            string bad = Trouble(d);
+            et.Visibility = bad != null ? Visibility.Visible : Visibility.Collapsed;
+            et.Text = bad ?? "";
             F<StackPanel>("DosyaKutu").Visibility = d.FileKind != null ? Visibility.Visible : Visibility.Collapsed;
             if (d.FileKind != null)
             {
-                F<Button>("DosyaSec").Content = d.FileKind == "video" ? L.T("Video seç") : L.T("Fotoğraf seç");
+                bool adds = Settings.OwnKinds.Contains(d.Id);
+                F<Button>("DosyaSec").Content = d.Owned != null ? L.T("Dosyayı değiştir") : d.FileKind == "video" ? adds ? L.T("Video ekle")
+                    : L.T("Video seç") : adds ? L.T("Fotoğraf ekle") : L.T("Fotoğraf seç");
+                F<Button>("DosyaKaldir").Visibility = d.Owned != null ? Visibility.Visible : Visibility.Collapsed;
                 string f = Engine.FileFor(set, d);
+                F<TextBlock>("DosyaAd").Visibility = d.Owned != null ? Visibility.Collapsed : Visibility.Visible;
                 F<TextBlock>("DosyaAd").Text = f == null ? L.T("Dosyayı pencereye sürükleyebilirsin de.") : Path.GetFileName(f);
             }
             var p = F<StackPanel>("Parametreler");
             p.Children.Clear();
             foreach (Param q in d.Params) p.Children.Add(Row(d, q));
+            F<Button>("Paylas").Visibility = d.Owned != null ? Visibility.Collapsed : Visibility.Visible; // adı kişisel bir dosyanın adıdır
             F<Button>("Sifirla").Visibility = d.Params.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             filling = false;
+        }
+
+        /// <summary>Sahnenin neden beklendiği gibi görünmediği; sorun yoksa null.</summary>
+        string Trouble(SceneDef d)
+        {
+            string e;
+            if (errors.TryGetValue(d.Id, out e)) return L.T("Bu sahne derlenemedi: ") + e.Split('\n')[0];
+            if (d.Owned != null && !File.Exists(d.Owned))
+                return L.T("Dosya bulunamadı.") + " " + L.T("Taşındıysa yeni yerini seç.");
+            if (mediaErrors.TryGetValue(d.Id, out e) && e != null) return e;
+            return d.Warning;
         }
 
         static string Num(double v) { return v.ToString("0.##", L.Culture); }
@@ -905,61 +1086,20 @@ namespace WpMotor
             return p;
         }
 
-        // ---- dosyalar ----
-        void Pick()
-        {
-            SceneDef d = eng.Find(sceneId);
-            if (d == null || d.FileKind == null) return;
-            string[] ext = d.FileKind == "video" ? Registration.Videos : Registration.Photos;
-            var dlg = new Microsoft.Win32.OpenFileDialog
-            {
-                Filter = (d.FileKind == "video" ? L.T("Videolar|") : L.T("Fotoğraflar|")) + string.Join(";", ext.Select(delegate(string e)
-                {
-                    return "*" + e;
-                }).ToArray())
-            };
-            if (dlg.ShowDialog(w) == true)
-            {
-                set.SetFile(d.Id, dlg.FileName);
-                if (d.Id == "yagmur") set.Set(d.Id, "uArka", new[] { 1f });
-                Inspector();
-                Later();
-            }
-        }
-
-        static string Dropped(DragEventArgs e)
-        {
-            var f = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (f == null || f.Length == 0) return null;
-            string x = Path.GetExtension(f[0]).ToLowerInvariant();
-            return Registration.Photos.Contains(x) || Registration.Videos.Contains(x) || x == ".glsl" ? f[0] : null;
-        }
-
-        void UseFile(string f)
-        {
-            string x = Path.GetExtension(f).ToLowerInvariant();
-            if (x == ".glsl")
-            {
-                Directory.CreateDirectory(Engine.UserDir);
-                File.Copy(f, Free(Path.GetFileNameWithoutExtension(f)));
-                eng.Refresh();
-                return;
-            }
-            string id = Registration.Videos.Contains(x) ? "video" : sceneId == "yagmur" ? "yagmur" : "foto";
-            set.SetFile(id, f);
-            if (id == "yagmur") set.Set(id, "uArka", new[] { 1f });
-            F<RadioButton>("SekGaleri").IsChecked = true;
-            Apply(id);
-        }
-
         void Status()
         {
             if (w == null || !w.IsVisible) return;
             if (usage != null) Usage();
+            if (care != null) care();
             var t = F<TextBlock>("Durum");
+            if (safe)
+            {
+                t.Text = L.T("Güvenli mod");
+                return;
+            }
             if (eng.Fatal != null)
             {
-                t.Text = L.T("Motor durdu: ") + eng.Fatal;
+                t.Text = L.F("Çizim durdu, birazdan yeniden denenecek: {0}", eng.Fatal);
                 return;
             }
             t.Text = string.Join("        ", eng.Stats.Select(delegate(ScreenStat s)
@@ -971,7 +1111,8 @@ namespace WpMotor
                 return m.Label + L.T(": kapalı");
             })).ToArray());
             if (havaDurum != null || wHava != null) HavaDurum();
-            if (set.Shuffle > 0 || set.DayPlan) Follow();
+            if (set.Rotation != Rotations.Off) Follow();
+            SmartText();
         }
     }
 }

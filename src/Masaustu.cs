@@ -143,7 +143,7 @@ namespace WpMotor
         /// <summary>Tuşlar yalnızca oyun açıkken ve masaüstü öndeyken dinlenir; öne başka pencere geçince oyun duraklar.</summary>
         internal void WatchKeys()
         {
-            bool open = eng.GameOpen, front = open && DesktopInFront();
+            bool open = eng.GameOpen, front = open && DesktopInFront() || eng.IdleOn;
             if (open && !front && unchecked(Environment.TickCount - started) > StartGrace) eng.PauseGame();
             if (front && keyHook == IntPtr.Zero)
             {
@@ -180,6 +180,15 @@ namespace WpMotor
                 return true;
             }
             if (held.Contains(key)) return true; // basılı tutulan tuşun tekrarı
+            if (eng.IdleOn)
+            {
+                eng.EndIdle(); // uyandıran tuş alttaki programa yazılmasın; Ctrl, Alt, Shift ve Windows tuşları her zaman geçer
+                if (key >= 0x10 && key <= 0x12 || key >= 0xA0 && key <= 0xA5 || key == 0x5B || key == 0x5C || Pressed(0x11) || Pressed(0x12)
+                    || Pressed(0x5B) || Pressed(0x5C))
+                    return false;
+                held.Add(key);
+                return true;
+            }
             if (!eng.GameOpen || !Engine.IsGameKey(key) || !DesktopInFront()) return false;
             if (Pressed(0x11) || Pressed(0x12) || Pressed(0x5B) || Pressed(0x5C)) return false; // Ctrl, Alt, Windows kısayolları
             held.Add(key);
@@ -432,16 +441,58 @@ namespace WpMotor
                     Widgets.Touch();
                     break;
                 case "kontrol": Controls.Command(p[1]); break;
+                case "huy": HabitDay(c, int.Parse(p[1]), n); break;
+                case "slayt": Slides.Next(c); break;
+                case "kur": Feeds.Refresh(); break;
+                case "haber":
+                    Feeds.Channel ch = Feeds.Of(Feeds.Address(c.Get("adres")));
+                    if (n < 0) Feeds.Refresh();
+                    else if (ch != null && n < ch.Items.Count && ch.Items[n].Link != null)
+                        Links.Start(ch.Items[n].Link);
+                    break;
+                case "baslat":
+                    List<string> apps = Sheet.Lines(c.Get("yollar"));
+                    if (n >= 0 && n < apps.Count) Links.Start(apps[n]);
+                    break;
                 case "yenile": Weather.Refresh(); break;
+                case "bakim":
+                    if (p[1] == "ayar") goto default;
+                    Care.Command(p[1], set);
+                    break;
                 case "ac": Links.Start(act.Substring(3)); break;
                 case "git": Links.Open(p[1], set); break;
-                default: // yaz, sec, dosya: arayüz ister
+                default: // yaz, sec, dosya, klasor, uygulama: arayüz ister
                     Action<DesktopAction> e = EditRequested;
                     if (e != null)
                         e(new DesktopAction { Cfg = c, Verb = p[0], Key = p[1], Index = p.Length > 2 ? int.Parse(p[2]) : -1, Area = area,
                             Unit = unit });
                     break;
             }
+            Nudge();
+        }
+
+        /// <summary>Alışkanlığın bir gününü işaretler ya da işareti kaldırır; ago: kaç gün önce.</summary>
+        internal void HabitDay(WidgetCfg c, int i, int ago)
+        {
+            List<Habit> l = Habit.Read(c.Get("kayit"));
+            if (i < 0 || i >= l.Count) return;
+            l[i].Toggle(DateTime.Today.AddDays(-ago));
+            KeepHabits(c, l);
+        }
+
+        /// <summary>Adını değiştirir; boş ad siler, sıra listenin sonuysa yeni alışkanlık eklenir.</summary>
+        internal void HabitName(WidgetCfg c, int i, string name)
+        {
+            List<Habit> l = Habit.Read(c.Get("kayit"));
+            if (i >= l.Count) l.Add(new Habit());
+            l[Math.Min(i, l.Count - 1)].Name = name;
+            KeepHabits(c, l);
+        }
+
+        void KeepHabits(WidgetCfg c, List<Habit> l)
+        {
+            c.Set("kayit", Habit.Write(l, DateTime.Today));
+            RaiseChanged();
             Nudge();
         }
 

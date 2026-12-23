@@ -42,24 +42,33 @@ namespace WpMotor
             {
                 ThreadName.Set("muzik");
                 int bad = 0;
-                while (bad < 5)
+                while (true)
                 {
-                    if (Widgets.Uses(s, "muzik"))
+                    if (Widgets.Uses(s, "muzik", "soz"))
                         try
                         {
                             Read();
                             bad = 0;
                         }
-                    catch (Exception)
+                    catch (Exception e)
                     {
+                        // Hizmet yeniden başlamış olabilir; eski Windows'ta ise hiç yoktur. Beklemeler uzar ama deneme bitmez.
                         bad++;
-                        Now = null;
-                        Version++;
-                    } // eski Windows'ta bu hizmet yok
-                    wake.WaitOne(1000);
+                        man = null;
+                        if (Now != null)
+                        {
+                            Now = null;
+                            Version++;
+                        }
+                        Log.Write("müzik", e);
+                    }
+                    wake.WaitOne(Backoff(bad) * 1000);
                 }
             }) { IsBackground = true, Name = "muzik", Priority = ThreadPriority.BelowNormal }.Start();
         }
+
+        /// <summary>Üst üste bu kadar hatadan sonra kaç saniye beklenir.</summary>
+        internal static int Backoff(int bad) { return Math.Min(60, 1 << Math.Min(bad, 6)); }
 
         public static void Command(string c)
         {

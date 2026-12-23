@@ -3,6 +3,8 @@
 // @order 91
 // @tag kendi
 // @uses video
+uniform float uSes; // @slider "Ses" 0 1 0
+uniform float uHiz; // @slider "Oynatma hızı" 0.25 2 1
 uniform float uParlak; // @slider "Parlaklık" 0.2 1.5 1
 uniform float uRenk; // @slider "Doygunluk" 0 2 1
 uniform float uSigdir; // @select "Yerleşim" "Ekranı doldur|Tamamını göster" 0

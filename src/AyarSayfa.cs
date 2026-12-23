@@ -40,12 +40,9 @@ namespace WpMotor
                 AutomationProperties.SetName(r, name);
                 r.Checked += delegate
                 {
-                    page.Children.Clear();
-                    usage = null;
-                    havaDurum = null;
-                    konumAc = null;
+                    section = build;
+                    AyarYenile();
                     F<ScrollViewer>("AyarKaydir").ScrollToTop();
-                    build();
                 };
                 navs[id] = r;
                 nav.Children.Add(r);
@@ -55,6 +52,7 @@ namespace WpMotor
             add("sahne", "\uE8B9", L.T("Sahneler"), Sahneler);
             add("konum", "\uE81D", L.T("Konum ve hava"), Konum);
             add("guc", "\uE945", L.T("Performans"), Guc);
+            add("bakim", "\uEA99", L.T("Bakım"), Bakim);
             add("genel", "\uE713", L.T("Genel"), Genel);
             add("hakkinda", "\uE946", L.T("Hakkında"), Hakkinda);
             AyarSec("ekran");
@@ -91,6 +89,14 @@ namespace WpMotor
                 DockPanel.SetDock(c, Dock.Right);
                 p.Children.Add(c);
                 AutomationProperties.SetName(c, t);
+                // Kaydırıcı, yanındaki değerle birlikte bir panelin içindedir; ekran okuyucu panele değil ona gider.
+                var box = c as Panel;
+                foreach (Slider inner in box == null ? new Slider[0] : box.Children.OfType<Slider>())
+                {
+                    AutomationProperties.SetName(inner, t);
+                    if (d != null) AutomationProperties.SetHelpText(inner, d);
+                }
+                if (d != null) AutomationProperties.SetHelpText(c, d);
             }
             var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             s.Children.Add(new TextBlock { Text = t, FontSize = 13.5, TextWrapping = TextWrapping.Wrap });
@@ -163,8 +169,15 @@ namespace WpMotor
         void AyarYenile()
         {
             page.Children.Clear();
-            Ekranlar();
+            usage = null;
+            StopCare();
+            havaDurum = null;
+            konumAc = null;
+            smartNote = null;
+            section();
         }
+
+        Action section;
 
         void Ekranlar()
         {
@@ -213,7 +226,7 @@ namespace WpMotor
             {
                 set.Quality = i;
                 Later();
-            })), Item(L.T("Kare hızı"), L.T("Akıllı, fareyi masaüstünde gezdirirken ekranın tam hızına çıkar, geri kalan zamanda 60 kare dolayında kalır."),
+            })), Item(L.T("Kare hızı"), L.T("Akıllı, fareyi masaüstünde gezdirirken, oyunda ve videoda 60, geri kalan zamanda 30 kare dolayında çalışır; en az gücü bu harcar."),
                 Combo(new[] { "Akıllı", "30", "60", "Ekranın hızı" }, Math.Max(0, Array.IndexOf(fps, set.Fps)), delegate(int i)
             {
                 set.Fps = fps[i];
@@ -227,18 +240,21 @@ namespace WpMotor
             Title(L.T("Sahneler"), L.T("Duvar kağıdının kendiliğinden değişmesi ve kendi sahnelerin."));
             var more = new StackPanel();
             Action fill = null;
-            Border mode = Seg(new[] { "Kapalı", "Sırayla", "Güne göre" }, set.DayPlan ? 2 : set.Shuffle > 0 ? 1 : 0, delegate(int i)
+            ComboBox mode = Combo(Rotations.Names, set.Rotation, delegate(int i)
             {
-                set.DayPlan = i == 2;
-                set.Shuffle = i == 1 ? 15 : 0;
+                set.Rotation = i;
                 eng.RestartDayPlan();
                 fill();
                 Later();
+                Weather.Kick();
             });
             fill = delegate
             {
                 more.Children.Clear();
-                if (set.Shuffle > 0)
+                smartNote = null;
+                if (set.Rotation == Rotations.Lists) ListPlaces(more);
+                if (set.Rotation == Rotations.Rules) SceneRuleRows(more);
+                if (set.Rotation == Rotations.Shuffle)
                 {
                     Under(more, Item(L.T("Ne sıklıkta"), null,
                         Combo(new[] { "5 dakikada bir", "15 dakikada bir", "30 dakikada bir", "Saatte bir", "4 saatte bir" },
@@ -247,14 +263,16 @@ namespace WpMotor
                         set.Shuffle = mins[i];
                         Later();
                     })));
-                    Under(more, Switch(L.T("Yalnızca favoriler"), L.T("Galeride yıldızladığın sahneler arasında dolaşır."), set.ShuffleFavs,
-                        delegate(bool v)
+                    Under(more, Item(L.T("Hangileri"), null,
+                        Combo(new[] { "Bütün sahneler", "Favoriler", "Kendi dosyalarım" }, set.ShuffleOwn ? 2 : set.ShuffleFavs ? 1 : 0,
+                        delegate(int i)
                     {
-                        set.ShuffleFavs = v;
+                        set.ShuffleOwn = i == 2;
+                        set.ShuffleFavs = i == 1;
                         Later();
-                    }));
+                    })));
                 }
-                if (!set.DayPlan) return;
+                if (set.Rotation != Rotations.Day) return;
                 string[] parts = { L.T("Sabah"), L.T("Gündüz"), L.T("Akşam"), L.T("Gece") };
                 List<SceneDef> all = eng.Scenes.ToList();
                 string[] names = all.Select(delegate(SceneDef d) { return d.Title; }).ToArray();
@@ -273,10 +291,23 @@ namespace WpMotor
                 }
             };
             var one = new StackPanel();
-            one.Children.Add(Item(L.T("Sahne değişimi"), L.T("Güne göre, bulunduğun yerdeki güneşin doğuşunu ve batışını izler."), mode));
+            one.Children.Add(Item(L.T("Sahne değişimi"),
+                L.T("Duvar kağıdının kendiliğinden nasıl değişeceği. Hiçbirini seçmezsen sahne sabit kalır."), mode));
             one.Children.Add(more);
             fill();
             Group(one);
+            var look = new Button { Content = L.T("Şimdi göster") };
+            look.Click += delegate { eng.TryIdle(); };
+            Group(Item(L.T("Boştayken göster"),
+                L.T("Bilgisayara dokunmadığında sahne pencerelerin üstünü örter; fareye ya da tuşa dokununca kalkar. Widget'lar görünmez. Oturumu kilitlemez, Windows'un ekran koruyucu ve kilit ayarlarını değiştirmez."),
+                Combo(new[] { "Kapalı", "2 dakika sonra", "5 dakika sonra", "10 dakika sonra", "15 dakika sonra", "30 dakika sonra", "1 saat sonra" },
+                Array.IndexOf(Engine.IdleTimes, set.IdleMin), delegate(int i)
+            {
+                set.IdleMin = Engine.IdleTimes[i];
+                Later();
+            })), Item(L.T("Nasıl göründüğüne bak"), L.T("Kapatmak için fareyi oynat."), look));
+            FadeRows();
+            ListRows();
 
             var folder = new Button { Content = L.T("Klasörü aç") };
             folder.Click += delegate
@@ -286,8 +317,11 @@ namespace WpMotor
             };
             var edit = new Button { Content = L.T("Düzenleyiciyi aç") };
             edit.Click += delegate { F<RadioButton>("SekKod").IsChecked = true; };
+            var ai = new Button { Content = L.T("Adımları aç") };
+            ai.Click += delegate { F<RadioButton>("SekYz").IsChecked = true; };
             Group(Item(L.T("Kendi sahnelerin"), L.T("Bu klasöre koyduğun .glsl dosyaları galeride görünür."), folder),
-                Item(L.T("Yeni sahne yaz"), L.T("Yazdıkça önizlemesi yenilenir."), edit));
+                Item(L.T("Yapay zekâya yaptır"), L.T("Ne istediğini yaz, hazır komutu bir sohbete ver, cevabı geri getir."), ai),
+                Item(L.T("Yeni sahne yaz"), L.T("Shadertoy'a benzeyen GLSL ile, önizlemeli düzenleyicide."), edit));
         }
 
         void Under(StackPanel p, FrameworkElement row)
@@ -308,10 +342,16 @@ namespace WpMotor
                 set.Battery = i;
                 Later();
             })), Switch(L.T("Kaplanan ekranı duraklat"),
-                L.T("Oyun ya da tam ekran pencere bir ekranı örtünce yalnızca o ekran durur. Kapalıyken arkada 30 kareyle sürer."), set.CoverPause,
+                L.T("Oyun ya da tam ekran pencere bir ekranı örtünce yalnızca o ekran durur. Kapalıyken arkada 15 kareyle sürer."), set.CoverPause,
                 delegate(bool v)
             {
                 set.CoverPause = v;
+                Later();
+            }), Switch(L.T("Tam ekran oyunda duraklat"),
+                L.T("Ekran kartını bütünüyle kullanan bir oyun açılınca bütün ekranlar durur. Pencere gibi açılan oyunlar için kural ekle."),
+                set.GamePause, delegate(bool v)
+            {
+                set.GamePause = v;
                 Later();
             }), Switch(L.T("Galeride bütün sahneler oynasın"), L.T("Kapalıyken yalnızca üstüne geldiğin sahne oynar."), set.LiveThumbs,
                 delegate(bool v)
@@ -319,6 +359,7 @@ namespace WpMotor
                 set.LiveThumbs = v;
                 Later();
             }));
+            RuleRows();
         }
 
         TextBlock usage;
@@ -372,13 +413,8 @@ namespace WpMotor
                 set.Games = v;
                 eng.Nudge();
                 Later();
-            }), Switch(L.T("Klavye kısayolları"), L.T("Ctrl+Alt+F9 duraklatır, F10 sonraki sahneye geçer, F11 widget'ları gizler."), set.Hotkeys,
-                delegate(bool v)
-            {
-                set.Hotkeys = v;
-                Later();
-                HotkeyCheck();
             }));
+            ShortcutRows();
             var def = new Button { Content = L.T("Windows'ta seç") };
             def.Click += delegate { DefaultApp(); };
             Group(Switch(L.T("Sağ tıkta \"Duvar kağıdı yap\""),
@@ -388,14 +424,6 @@ namespace WpMotor
                 if (v) Registration.AddFiles(Exe);
                 else Registration.RemoveFiles();
             }), Item(L.T("Varsayılan uygulama"), L.T("Seçersen çift tıkladığın fotoğraf ya da video doğrudan duvar kağıdı olur."), def));
-            hotkeyNote = new TextBlock
-            {
-                Foreground = Br("Hata"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(18, -8, 0, 16),
-                Visibility = Visibility.Collapsed
-            };
-            page.Children.Add(hotkeyNote);
-            HotkeyCheck();
-
             var export = new Button { Content = L.T("Kaydet") };
             export.Click += delegate
             {
@@ -418,50 +446,48 @@ namespace WpMotor
             var reset = new Button { Content = L.T("Sıfırla"), Foreground = Br("Hata") };
             reset.Click += delegate
             {
-                if (MessageBox.Show(w, L.T("Görüntü, sahne ve performans ayarları ilk haline dönsün mü? Widget'ların, notların ve favorilerin kalır."),
+                if (MessageBox.Show(w, L.T("Görüntü, sahne ve performans ayarları ilk haline dönsün mü? Widget'ların, dosyaların, dil, tema, konum ve öteki ayarların kalır."),
                     "WP MOTOR", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
                     return;
-                Replace(new Settings { Widgets = set.Widgets, Favs = set.Favs, Files = set.Files, LocMode = set.LocMode, City = set.City,
-                    CityLat = set.CityLat, CityLon = set.CityLon });
+                Replace(set.LookReset());
             };
             Group( Item(L.T("Ayarları yedekle"), L.T("Widget'ların ve notların da dosyaya girer."), export),
                 Item(L.T("Yedekten yükle"), L.T("Şu anki ayarların yerine geçer."), import), Item(L.T("Ayarları sıfırla"), null, reset));
         }
 
-        TextBlock hotkeyNote;
-        /// <summary>Kısayolu başka bir uygulama tutuyorsa söyler. Kayıt motorda bir saniye içinde yapılır.</summary>
-        void HotkeyCheck()
-        {
-            TextBlock note = hotkeyNote;
-            DispatcherTimer t = null;
-            t = Timer(1300, delegate
-            {
-                t.Stop();
-                string bad = set.Hotkeys ? eng.HotkeyError : null;
-                note.Text = bad == null ? "" : bad + L.T(" başka bir uygulamada kullanılıyor.");
-                note.Visibility = bad == null ? Visibility.Collapsed : Visibility.Visible;
-            });
-            t.Start();
-        }
-
         /// <summary>Bütün ayarları değiştirir ve pencereyi yeni değerlerle yeniden kurar.</summary>
         void Replace(Settings s)
         {
+            if (dirty && !Discard()) return;
             set.CopyFrom(s);
+            TrySave();
+            Adopt();
+        }
+
+        /// <summary>Ayarlar bütünüyle değişti: motor, widget'lar, dil ve pencere yeni değerlere geçer.</summary>
+        void Adopt()
+        {
+            L.Init(set.Lang);
+            Relabel();
+            Theme.Init(set.Theme);
+            StableDisplays();
             Widgets.Touch();
             eng.RestartDayPlan();
             Weather.Kick();
-            TrySave();
-            L.Init(set.Lang);
-            Theme.Init(set.Theme);
+            Feeds.Kick();
+            LayoutClock();
             Reopen();
         }
+
+        /// <summary>Gezgin'in sağ tık menüsündeki yazı kayıt sırasında yazılır; dil değişince yenilenir.</summary>
+        static void Relabel() { if (Registration.HasFiles(Exe)) Registration.AddFiles(Exe); }
 
         void SetLang(string lang)
         {
             if (dirty && !Discard()) return;
             set.Lang = lang;
             L.Init(lang);
+            Relabel();
             MonitorInfo.Forget();
             Widgets.Touch();
             Weather.Refresh();
@@ -490,14 +516,16 @@ namespace WpMotor
         {
             dirty = false;
             if (w == null) return;
-            string tab = new[] { "SekGaleri", "SekWidget", "SekKod", "SekAyar" }.First(delegate(string n)
+            string tab = new[] { "SekGaleri", "SekWidget", "SekYz", "SekKod", "SekAyar" }.First(delegate(string n)
             {
                 return F<RadioButton>(n).IsChecked == true;
             });
             string section = navs.First(delegate(KeyValuePair<string, RadioButton> n) { return n.Value.IsChecked == true; }).Key;
             app.Dispatcher.BeginInvoke(new Action(delegate
             {
+                bool seen = w != null && w.IsVisible;
                 if (w != null) w.Close();
+                if (!seen) return; // tepsideyken kendiliğinden açılmasın
                 Show();
                 F<RadioButton>(tab).IsChecked = true;
                 AyarSec(section);
@@ -550,17 +578,28 @@ namespace WpMotor
             var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
             top.Children.Add(new Image { Source = Logo(256), Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0) });
             var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            name.Children.Add(new TextBlock { Text = "WP MOTOR", FontSize = 24, FontWeight = FontWeights.SemiBold });
+            var word = new Image
+            {
+                Source = (ImageSource)w.FindResource("YaziLogo"), Height = 22, HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 5)
+            };
+            AutomationProperties.SetName(word, "WP MOTOR");
+            name.Children.Add(word);
             name.Children.Add(new TextBlock { Text = L.T("Sürüm ") + VersionText(), Foreground = Br("Soluk") });
             top.Children.Add(name);
             page.Children.Add(top);
             page.Children.Add(new TextBlock { Text = L.T("Masaüstü simgelerinin arkasında çalışan canlı duvar kağıdı ve widget programı. Sahneler video değildir; ekran kartında o anda çizilir, bu yüzden fareye, müziğe ve gerçek saate tepki verebilir."),
                 Foreground = Br("Soluk"), TextWrapping = TextWrapping.Wrap, LineHeight = 20, Margin = new Thickness(0, 0, 0, 22) });
 
+            UpdateRows();
+
             Head(L.T("İçindekiler"));
-            int user = eng.Scenes.Count(delegate(SceneDef d) { return d.User; });
-            Group(Item(L.T("Sahneler"), L.F("{0} hazır sahne, {1} senin sahnen", eng.Scenes.Count - user, user), null),
-                Item(L.T("Widget'lar"), L.F("{0} tür, masaüstünde {1} tane", WKind.All.Length, set.Widgets.Count), null));
+            int user = eng.Scenes.Count(delegate(SceneDef d) { return d.User; }), own = eng.Scenes.Count(delegate(SceneDef d)
+            {
+                return d.Owned != null;
+            });
+            Group(Item(L.T("Sahneler"), L.F("{0} hazır sahne, {1} senin sahnen, {2} fotoğraf ve video", eng.Scenes.Count - user - own, user, own),
+                null), Item(L.T("Widget'lar"), L.F("{0} tür, masaüstünde {1} tane", WKind.All.Length, set.Widgets.Count), null));
 
             Head(L.T("Bu bilgisayar"));
             var copy = new Button { Content = L.T("Kopyala") };
@@ -687,8 +726,10 @@ namespace WpMotor
         {
             string e = Weather.Error;
             Forecast f = Weather.Now;
-            bool used = Widgets.Uses(set, "hava", "gunes");
-            string s = !used ? L.T("Hava durumu ya da Güneş ve ay widget'ını ekleyince tahmin alınır.") : f != null
+            bool used = Widgets.Uses(set, "hava", "gunes") || Weather.RulesNeed(set);
+            Place at = Weather.At;
+            string s = !used ? (at != null ? L.F("Güneş hesabında kullanılan yer: {0}. ", at.Name ?? L.T("Windows konumu")) : e != null
+                ? L.T(e) + ". " : "") + L.T("Hava durumu ya da Güneş ve ay widget'ını ekleyince tahmin alınır.") : f != null
                 ? f.Place + ": " + Math.Round(f.Temp) + "°, " + Weather.Text(f.Code).ToLower(L.Culture) + "." : e != null ? L.T(e) + "."
                 : L.T("Alınıyor…");
             if (wHava != null) wHava.Text = s;

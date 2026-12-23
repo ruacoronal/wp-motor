@@ -14,6 +14,8 @@
   <Style TargetType="Button" BasedOn="{StaticResource Temel}"/>
   <Style x:Key="Ana" TargetType="Button" BasedOn="{StaticResource Temel}"><Setter Property="Background" Value="{StaticResource Vurgu}"/><Setter Property="Foreground" Value="#241309"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   <Style x:Key="Metin" TargetType="Button" BasedOn="{StaticResource Temel}"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource Soluk}"/><Setter Property="Padding" Value="4,4"/></Style>
+  <!-- araclar\simge.ps1 içindeki harflerle aynı çizim -->
+  <DrawingImage x:Key="YaziLogo"><DrawingImage.Drawing><GeometryDrawing Geometry="F0 M0,0 32.2,0 35.7,54 50.5,12 73.9,12 80.6,54 94.6,0 126.8,0 99.5,100 64.4,100 57.5,60 42.9,100 7.8,100Z M133.6,0 200,0 214,16 210.5,52 193.3,68 158.2,68 155.1,100 123.9,100Z M162.3,26 176.9,26 181.3,31 180.6,38 175.3,43 160.6,43Z M252.1,0 284,0 300.6,38 324.1,0 356,0 346.9,100 317.7,100 321.9,54 305,80 288.6,80 276.3,54 272.2,100 243,100Z M376.9,0 426.1,0 439.3,16 433.1,84 417,100 367.8,100 354.7,84 360.9,16Z M393.6,27 404.5,27 408.6,32 405.4,68 400.4,73 389.4,73 385.3,68 388.6,32Z M447.1,0 520,0 517.3,30 495.4,30 489,100 459.9,100 466.2,30 444.4,30Z M540.9,0 590.1,0 603.3,16 597.1,84 581,100 531.8,100 518.7,84 524.9,16Z M557.6,27 568.5,27 572.6,32 569.4,68 564.4,73 553.4,73 549.3,68 552.6,32Z M611.1,0 674.9,0 688,16 685.1,48 674,60 684,100 653,100 644.8,70 633.9,70 631.1,100 602,100Z M637.9,26 652.5,26 656.6,31 655.8,39 650.8,44 636.2,44Z"><GeometryDrawing.Brush><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFC24A" Offset="0"/><GradientStop Color="#FF4D5E" Offset="1"/></LinearGradientBrush></GeometryDrawing.Brush></GeometryDrawing></DrawingImage.Drawing></DrawingImage>
   <Style x:Key="Baslik" TargetType="Button" BasedOn="{StaticResource Temel}"><Setter Property="Background" Value="Transparent"/><Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/><Setter Property="FontSize" Value="10"/><Setter Property="Width" Value="42"/><Setter Property="Height" Value="34"/><Setter Property="Padding" Value="0"/><Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/></Style>
   <Style x:Key="Kart" TargetType="Button"><Setter Property="Foreground" Value="{StaticResource Yazi}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,14,18"/><Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="Transparent"><ContentPresenter/></Border></ControlTemplate></Setter.Value></Setter></Style>
   <Style x:Key="Sekme" TargetType="RadioButton"><Setter Property="Foreground" Value="{StaticResource Soluk}"/><Setter Property="FontSize" Value="14"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,26,0"/><Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/><Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
@@ -42,20 +44,25 @@
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox"><Grid><ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"><ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="b" Background="{StaticResource Oyuk}" BorderBrush="{StaticResource Cizgi}" BorderThickness="1" CornerRadius="7"><TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Soluk}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#2E2E36"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template></ToggleButton><ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="11,0,30,0" VerticalAlignment="Center"/><Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Placement="Bottom" Focusable="False" PopupAnimation="Fade"><Border Background="#26262D" BorderBrush="#3A3A43" BorderThickness="1" CornerRadius="9" Padding="4" Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer></Border></Popup></Grid></ControlTemplate></Setter.Value></Setter></Style>
  </Window.Resources>
  <Grid x:Name="Kok" Background="#FF131316">
-  <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition/><RowDefinition Height="34"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="34"/></Grid.RowDefinitions>
   <Border BorderBrush="{StaticResource Cizgi}" BorderThickness="0,0,0,1">
    <DockPanel Margin="22,0,8,0">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="Duraklat" Content="Duraklat" WindowChrome.IsHitTestVisibleInChrome="True" Height="30" Padding="14,0" Margin="0,0,10,0"/><Button x:Name="Kucult" Style="{StaticResource Baslik}" Content="&#xE921;" ToolTip="Sistem tepsisine küçült" AutomationProperties.Name="Sistem tepsisine küçült"/><Button x:Name="Buyut" Style="{StaticResource Baslik}" Content="&#xE922;" ToolTip="Büyüt" AutomationProperties.Name="Büyüt"/><Button x:Name="Kapat" Style="{StaticResource Baslik}" Content="&#xE8BB;" ToolTip="Kapat (arka planda çalışmaya devam eder)" AutomationProperties.Name="Kapat"/></StackPanel>
     <Image x:Name="Logo" Width="24" Height="24" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-    <TextBlock Text="WP MOTOR" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,40,1"/>
-    <StackPanel Orientation="Horizontal"><RadioButton x:Name="SekGaleri" Style="{StaticResource Sekme}" Content="Galeri" IsChecked="True" GroupName="sek"/><RadioButton x:Name="SekWidget" Style="{StaticResource Sekme}" Content="Widget'lar" GroupName="sek"/><RadioButton x:Name="SekKod" Style="{StaticResource Sekme}" Content="Düzenleyici" GroupName="sek"/><RadioButton x:Name="SekAyar" Style="{StaticResource Sekme}" Content="Ayarlar" GroupName="sek"/></StackPanel>
+    <Image Source="{StaticResource YaziLogo}" Height="15" VerticalAlignment="Center" Margin="0,0,40,0" AutomationProperties.Name="WP MOTOR"/>
+    <StackPanel Orientation="Horizontal"><RadioButton x:Name="SekGaleri" Style="{StaticResource Sekme}" Content="Galeri" IsChecked="True" GroupName="sek"/><RadioButton x:Name="SekWidget" Style="{StaticResource Sekme}" Content="Widget'lar" GroupName="sek"/><RadioButton x:Name="SekYz" Style="{StaticResource Sekme}" Content="Yapay zekâ" GroupName="sek"/><RadioButton x:Name="SekKod" Style="{StaticResource Sekme}" Content="Düzenleyici" GroupName="sek"/><RadioButton x:Name="SekAyar" Style="{StaticResource Sekme}" Content="Ayarlar" GroupName="sek"/></StackPanel>
    </DockPanel>
   </Border>
-  <Grid x:Name="SayfaGaleri" Grid.Row="1">
+  <Border x:Name="Bant" Grid.Row="1" Background="{StaticResource Yuzey}" BorderBrush="{StaticResource Cizgi}" BorderThickness="0,0,0,1" Padding="22,9,8,9" Visibility="Collapsed"><DockPanel>
+    <Button x:Name="BantKapat" DockPanel.Dock="Right" Style="{StaticResource Simge}" Content="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Soluk}" ToolTip="Gizle" AutomationProperties.Name="Gizle" VerticalAlignment="Center"/>
+    <Button x:Name="BantDugme" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,8,0"/>
+    <TextBlock x:Name="BantYazi" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive"/></DockPanel></Border>
+  <Grid x:Name="SayfaGaleri" Grid.Row="2">
    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="348"/></Grid.ColumnDefinitions>
    <DockPanel>
     <DockPanel DockPanel.Dock="Top" Margin="22,14,18,2">
      <TextBox x:Name="Ara" DockPanel.Dock="Right" Style="{StaticResource Girdi}" Tag="Sahne ara" Width="180" VerticalAlignment="Top" Margin="12,0,0,0" AutomationProperties.Name="Sahne ara"/>
+     <Button x:Name="DosyaEkle" DockPanel.Dock="Right" Content="Dosya ekle" VerticalAlignment="Top" Margin="8,0,0,0"/>
      <Border x:Name="Suzgec"/>
     </DockPanel>
     <Grid>
@@ -66,17 +73,52 @@
    <Border Grid.Column="1" BorderBrush="{StaticResource Cizgi}" BorderThickness="1,0,0,0"><ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="22,20,20,20">
      <Canvas x:Name="Harita" Height="116"/>
      <CheckBox x:Name="Ayni" Content="Tüm ekranlarda aynı" Margin="0,14,0,0"/>
+     <CheckBox x:Name="Yay" Content="Ekranlara yay" Margin="0,12,0,0"/>
      <CheckBox x:Name="Calistir" Content="Bu ekranda çalıştır" Margin="0,12,0,0"/>
      <Rectangle Height="1" Fill="{StaticResource Cizgi}" Margin="0,18"/>
      <TextBlock x:Name="Ad" FontSize="21" FontWeight="SemiBold"/>
+     <TextBox x:Name="AdGir" Style="{StaticResource Girdi}" FontSize="17" MaxLength="80" Visibility="Collapsed" ToolTip="Boş bırakırsan dosyanın adı kullanılır." AutomationProperties.Name="Galerideki adı"/>
      <TextBlock x:Name="Aciklama" Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,6,0,0"/>
      <TextBlock x:Name="SahneHata" Foreground="{StaticResource Hata}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
-     <StackPanel x:Name="DosyaKutu" Margin="0,14,0,0"><Button x:Name="DosyaSec" HorizontalAlignment="Left"/><TextBlock x:Name="DosyaAd" Foreground="{StaticResource Soluk}" Margin="0,8,0,0" TextTrimming="CharacterEllipsis"/></StackPanel>
+     <StackPanel x:Name="DosyaKutu" Margin="0,14,0,0"><WrapPanel><Button x:Name="DosyaSec"/><Button x:Name="DosyaKaldir" Style="{StaticResource Metin}" Content="Kitaplıktan kaldır" Margin="10,0,0,0"/></WrapPanel><TextBlock x:Name="DosyaAd" Foreground="{StaticResource Soluk}" Margin="0,8,0,0" TextTrimming="CharacterEllipsis"/></StackPanel>
      <StackPanel x:Name="Parametreler" Margin="0,18,0,0"/>
-     <WrapPanel Margin="-4,6,0,0"><Button x:Name="Sifirla" Style="{StaticResource Metin}" Content="Varsayılana dön" Margin="0,0,14,0"/><Button x:Name="KodAc" Style="{StaticResource Metin}" Content="Kodu düzenle"/></WrapPanel>
+     <WrapPanel Margin="-4,6,0,0"><Button x:Name="Sifirla" Style="{StaticResource Metin}" Content="Varsayılana dön" Margin="0,0,14,0"/><Button x:Name="KodAc" Style="{StaticResource Metin}" Content="Kodu düzenle" Margin="0,0,14,0"/><Button x:Name="ResimKaydet" Style="{StaticResource Metin}" Content="Resim olarak kaydet" Margin="0,0,14,0"/><Button x:Name="ListeyeEkle" Style="{StaticResource Metin}" Content="Listeye ekle" Margin="0,0,14,0"/><Button x:Name="Paylas" Style="{StaticResource Metin}" Content="Paylaş" ToolTip="Sahneyi ayarlarıyla birlikte tek dosyaya kaydeder."/></WrapPanel>
    </StackPanel></ScrollViewer></Border>
   </Grid>
-  <Grid x:Name="SayfaKod" Grid.Row="1" Visibility="Collapsed">
+  <Grid x:Name="SayfaYz" Grid.Row="2" Visibility="Collapsed">
+   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="420"/></Grid.ColumnDefinitions>
+   <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="26,22,26,14" MaxWidth="760">
+      <TextBlock Text="Kendi duvar kağıdını yapay zekâya yaptır" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,6,0,18" Text="Kod bilmen gerekmez. Kullandığın sohbet yeter: ChatGPT, Claude, Gemini ya da bir başkası."/>
+      <Border Background="{StaticResource Yuzey}" CornerRadius="10" Padding="18,16" Margin="0,0,0,12"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource Vurgu}" VerticalAlignment="Top" HorizontalAlignment="Left"><TextBlock Text="1" Foreground="#241309" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+       <StackPanel Grid.Column="1"><TextBlock Text="Ne görmek istediğini yaz" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0"/>
+        <TextBox x:Name="YzIstek" Style="{StaticResource Girdi}" AcceptsReturn="True" TextWrapping="Wrap" Height="92" MaxLength="2000" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,12,0,0" AutomationProperties.Name="Ne görmek istediğini yaz"/>
+        <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,10,0,8" Text="Renkleri, hareketi ve fareye ya da müziğe tepkisini söylersen sonuç daha iyi olur. Bir örnekle de başlayabilirsin:"/>
+        <WrapPanel x:Name="YzOrnekler" Margin="0,0,0,-6"/>
+       </StackPanel></Grid></Border>
+      <Border Background="{StaticResource Yuzey}" CornerRadius="10" Padding="18,16" Margin="0,0,0,12"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource Vurgu}" VerticalAlignment="Top" HorizontalAlignment="Left"><TextBlock Text="2" Foreground="#241309" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+       <StackPanel Grid.Column="1"><TextBlock Text="Komutu kopyala, yapay zekâya yapıştır" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0"/>
+        <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,6,0,0" Text="Komutta isteğin ve WP MOTOR'un bütün sahne kuralları var. WP MOTOR yapay zekâya kendisi bir şey göndermez."/>
+        <Button x:Name="RehberKopyala" Style="{StaticResource Ana}" Content="Komutu kopyala" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+       </StackPanel></Grid></Border>
+      <Border Background="{StaticResource Yuzey}" CornerRadius="10" Padding="18,16" Margin="0,0,0,12"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource Vurgu}" VerticalAlignment="Top" HorizontalAlignment="Left"><TextBlock Text="3" Foreground="#241309" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+       <StackPanel Grid.Column="1"><TextBlock Text="Gelen cevabı kopyala, buraya getir" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0"/>
+        <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,6,0,0" Text="Cevabın tamamını kopyalayabilirsin, kodu WP MOTOR ayıklar. Sahne önce ayrı bir süreçte denenir, masaüstüne hemen konmaz."/>
+        <Button x:Name="KodYapistir" Style="{StaticResource Ana}" Content="Cevabı yapıştır" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+       </StackPanel></Grid></Border>
+   </StackPanel></ScrollViewer>
+   <Border Grid.Column="1" BorderBrush="{StaticResource Cizgi}" BorderThickness="1,0,0,0"><ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="20,24,20,20">
+     <Border Height="213" CornerRadius="8" Background="{StaticResource Yuzey}" ClipToBounds="True"><Grid><TextBlock x:Name="YzBos" Text="Sahnen burada görünecek" Foreground="{StaticResource Soluk}" HorizontalAlignment="Center" VerticalAlignment="Center"/><Border x:Name="YzResim" CornerRadius="8"/></Grid></Border>
+     <TextBlock x:Name="YzAd" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,16,0,0" Visibility="Collapsed"/>
+     <TextBlock x:Name="YzDurum" Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+     <WrapPanel Margin="0,14,0,0"><Button x:Name="YzEkle" Style="{StaticResource Ana}" Content="Galeriye ekle" Margin="0,0,8,8" Visibility="Collapsed"/><Button x:Name="YzHata" Content="Hatayı kopyala" Margin="0,0,8,8" Visibility="Collapsed"/><Button x:Name="YzKod" Content="Düzenleyicide aç" Margin="0,0,8,8" Visibility="Collapsed"/></WrapPanel>
+     <TextBlock x:Name="YzIpucu" Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Margin="0,8,0,0" Visibility="Collapsed"/>
+   </StackPanel></ScrollViewer></Border>
+  </Grid>
+  <Grid x:Name="SayfaKod" Grid.Row="2" Visibility="Collapsed">
    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="420"/></Grid.ColumnDefinitions>
    <DockPanel>
     <DockPanel DockPanel.Dock="Top" Margin="22,12,16,12"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="KodSil" Content="Sil" Margin="0,0,8,0"/><Button x:Name="KodYeni" Content="Yeni sahne" Margin="0,0,8,0"/><Button x:Name="KodKaydet" Style="{StaticResource Ana}" Content="Kaydet" ToolTip="Ctrl+S"/></StackPanel><TextBlock x:Name="KodAd" VerticalAlignment="Center" FontSize="14" TextTrimming="CharacterEllipsis"/></DockPanel>
@@ -87,12 +129,16 @@
    <Border Grid.Column="1" BorderBrush="{StaticResource Cizgi}" BorderThickness="1,0,0,0"><ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="20">
      <Border x:Name="Onizleme" Height="213" CornerRadius="8" Background="{StaticResource Yuzey}"/>
      <TextBlock x:Name="KodDurum" Margin="0,12,0,0" TextWrapping="Wrap"/><StackPanel x:Name="Hatalar" Margin="0,6,0,0"/>
+     <Button x:Name="HataKopyala" Content="Hatayı kopyala" HorizontalAlignment="Left" Margin="0,10,0,0" Visibility="Collapsed" ToolTip="Yapay zekâya yapıştır, düzeltilmiş kodu iste."/>
+     <TextBlock Text="Yapay zekâya yaptır" FontWeight="SemiBold" Margin="0,22,0,8"/>
+     <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Text="Kod yazmadan da sahne yapabilirsin: ne istediğini anlat, adımları izle."/>
+     <Button x:Name="YzAc" Content="Adımları aç" HorizontalAlignment="Left" Margin="0,12,0,0"/>
      <TextBlock Text="Nasıl yazılır" FontWeight="SemiBold" Margin="0,22,0,8"/>
      <TextBlock Foreground="{StaticResource Soluk}" TextWrapping="Wrap" LineHeight="19" Text="Yazdıkça önizleme yenilenir. Shadertoy'daki tek geçişli shader'ların çoğu olduğu gibi yapıştırılabilir."/>
      <TextBox x:Name="Yardim" IsReadOnly="True" BorderThickness="0" Background="{StaticResource Yuzey}" Foreground="#C8C8D0" FontFamily="Consolas" FontSize="12" Padding="12,10" Margin="0,12,0,0" TextWrapping="Wrap"/>
    </StackPanel></ScrollViewer></Border>
   </Grid>
-  <Grid x:Name="SayfaWidget" Grid.Row="1" Visibility="Collapsed">
+  <Grid x:Name="SayfaWidget" Grid.Row="2" Visibility="Collapsed">
    <Grid.ColumnDefinitions><ColumnDefinition Width="256"/><ColumnDefinition/><ColumnDefinition Width="318"/></Grid.ColumnDefinitions>
    <Border BorderBrush="{StaticResource Cizgi}" BorderThickness="0,0,1,0"><ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="14,18,8,14"><TextBlock Text="Widget ekle" FontSize="17" FontWeight="SemiBold" Margin="8,0,0,10"/><StackPanel x:Name="WPalet"/></StackPanel></ScrollViewer></Border>
    <DockPanel Grid.Column="1" Margin="26,18,26,18">
@@ -102,11 +148,11 @@
    </DockPanel>
    <Border Grid.Column="2" BorderBrush="{StaticResource Cizgi}" BorderThickness="1,0,0,0"><ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="WAyar" Margin="20,20,18,20"/></ScrollViewer></Border>
   </Grid>
-  <Grid x:Name="SayfaAyar" Grid.Row="1" Visibility="Collapsed">
+  <Grid x:Name="SayfaAyar" Grid.Row="2" Visibility="Collapsed">
    <Grid.ColumnDefinitions><ColumnDefinition Width="236"/><ColumnDefinition/></Grid.ColumnDefinitions>
    <Border BorderBrush="{StaticResource Cizgi}" BorderThickness="0,0,1,0"><StackPanel x:Name="AyarBolum" Margin="14,22,14,0"/></Border>
    <ScrollViewer x:Name="AyarKaydir" Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="Ayarlar" Margin="40,28,40,28" MaxWidth="720"/></ScrollViewer>
   </Grid>
-  <Border Grid.Row="2" BorderBrush="{StaticResource Cizgi}" BorderThickness="0,1,0,0"><TextBlock x:Name="Durum" Margin="22,0" VerticalAlignment="Center" Foreground="{StaticResource Soluk}" FontSize="12" TextTrimming="CharacterEllipsis"/></Border>
+  <Border Grid.Row="3" BorderBrush="{StaticResource Cizgi}" BorderThickness="0,1,0,0"><TextBlock x:Name="Durum" Margin="22,0" VerticalAlignment="Center" Foreground="{StaticResource Soluk}" FontSize="12" TextTrimming="CharacterEllipsis"/></Border>
  </Grid>
 </Window>

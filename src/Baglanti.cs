@@ -25,7 +25,9 @@ namespace WpMotor
 
         public static void Start(string file, string args = "")
         {
-            try { Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true }); }
+            var o = new ProcessStartInfo(file, args) { UseShellExecute = true };
+            if (Path.IsPathRooted(file) && File.Exists(file)) o.WorkingDirectory = Path.GetDirectoryName(file); // Gezgin'den açılmış gibi
+            try { Process.Start(o); }
             catch (Exception e) { if (!(e is System.ComponentModel.Win32Exception) && !(e is FileNotFoundException)) throw; } // uygulama kaldırılmış olabilir
         }
 

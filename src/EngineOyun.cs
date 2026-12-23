@@ -155,6 +155,12 @@ namespace WpMotor
         {
             f.Cx = .5f + g.Sway / .05f;
             f.Presence = 1;
+            return Even(scene);
+        }
+
+        /// <summary>Sahnenin hız ayarı oyun sürerken 1 sayılır; akışı oyunun hızı belirler.</summary>
+        Func<string, float[]> Even(string scene)
+        {
             return delegate(string n) { return n == "uHiz" ? new[] { 1f } : set.Get(scene, n); };
         }
 
@@ -234,9 +240,9 @@ namespace WpMotor
         {
             new[] { 1.05f, .85f, .40f }, new[] { 1.05f, .85f, .40f }, new[] { 1.05f, 1.05f, .62f }, new[] { 2.2f, 2.4f, -.4f },
             new[] { 1.4f, 1.4f, 0 }, new[] { 1.6f, 2.6f, 0 }, new[] { 1.5f, 1.5f, 0 }, new[] { 4f, 4f, 0 }, new[] { 3.2f, 3.2f, 0 },
-            new[] { 3f, 3f, 0 }
+            new[] { 3f, 3f, 0 }, new[] { 1.9f, 1.2f, 0 }, new[] { 2.1f, 1.7f, -.1f }, new[] { 3f, 3f, 0 }
         };
-        const int Picture = 11;
+        const int Picture = 20;
 
         void Quad(int kind, float x, float y, float w, float h, int H, bool flip)
         {
@@ -587,9 +593,25 @@ void rock(vec2 p){
   float s=uEx.z; vec2 q=rot(uEx.x)*p; float a=atan(q.y,q.x), r=.86+.085*sin(a*3.+s)+.055*sin(a*5.+s*2.3)+.03*sin(a*9.+s*4.1), l=length(p), d=l-r; vec2 n=p/r; float z=sqrt(max(0.,1.-dot(n,n)*.96)), sh=0.;
   for(int i=0;i<6;i++){ float f=float(i)+floor(s*7.); vec2 c=(vec2(h1(f),h1(f+9.))-.5)*1.25; float e=length(q-c)/(.10+.16*h1(f+4.)); sh+=(smoothstep(1.15,.95,e)*-.42+exp(-pow((e-1.08)/.14,2.))*.20)*(.5+.5*z); }
   float li=clamp(dot(normalize(vec3(n,z)),normalize(vec3(-.55,.65,.52))),0.,1.); over(uCol.rgb*(.10+.95*li)*(1.+sh)+vec3(.12,.16,.30)*pow(1.-z,3.)*step(0.,.2-n.y),E(d)); }
+float tri(vec2 p,vec2 a,vec2 b,vec2 c){ vec2 e0=b-a,e1=c-b,e2=a-c,v0=p-a,v1=p-b,v2=p-c; vec2 q0=v0-e0*clamp(dot(v0,e0)/dot(e0,e0),0.,1.),q1=v1-e1*clamp(dot(v1,e1)/dot(e1,e1),0.,1.),q2=v2-e2*clamp(dot(v2,e2)/dot(e2,e2),0.,1.);
+  float s=sign(e0.x*e2.y-e0.y*e2.x); vec2 d=min(min(vec2(dot(q0,q0),s*(v0.x*e0.y-v0.y*e0.x)),vec2(dot(q1,q1),s*(v1.x*e1.y-v1.y*e1.x))),vec2(dot(q2,q2),s*(v2.x*e2.y-v2.y*e2.x))); return -sqrt(d.x)*sign(d.y); }
+void plane(vec2 p){
+  vec3 k=uCol.rgb; vec2 w=p; p=rot(uEx.x)*p; p.y-=.03*sin(uEx.w*7.); vec2 N=vec2(1.05,.02), T=vec2(-.95,.50), M=vec2(-.62,.03), B=vec2(-.80,-.34), F=vec2(-1.05,.20);
+  vec2 s=p+vec2(.10,.16); float sh=min(tri(s,N,T,M),tri(s,N,M,B)); over(vec3(.10,.05,.16),.30*smoothstep(.16,-.10,sh));
+  over(k*vec3(.70,.70,.80),E(tri(p,N,F,M))); over(k*vec3(.60,.58,.70),E(tri(p,N,M,B))); over(mix(k*.90,k,smoothstep(-.9,.9,p.x)),E(tri(p,N,T,M))); float f=abs(tri(p,N,T,M)); glow(vec3(.10)*exp(-f*40.));
+  if(uEx.y>0.&&p.x<-.7){ float y=min(abs(p.y-.42-.05*sin(p.x*5.+uEx.w*9.)),abs(p.y+.22-.05*sin(p.x*5.+uEx.w*8.+2.))); over(vec3(1.),E(y-.012)*smoothstep(-1.85,-1.,p.x)*.55*uEx.y); } }
+float five(vec2 p,float r){ float a=atan(p.x,p.y), s=1.256637; a=abs(mod(a+s*.5,s)-s*.5); vec2 q=length(p)*vec2(sin(a),cos(a))-vec2(0.,r); vec2 e=vec2(sin(s*.5),cos(s*.5))*r*.50-vec2(0.,r); return length(q-e*clamp(dot(q,e)/dot(e,e),0.,1.))*sign(q.x*e.y-q.y*e.x)*-1.; }
+void star(vec2 p){
+  vec3 k=uCol.rgb; float e=uEx.y;
+  if(e<=0.){ mat2 m=rot(.30*sin(uEx.w*1.6+uEx.z)); float r=1.05+.05*sin(uEx.w*3.+uEx.z); over(vec3(.12,.05,.14),.32*smoothstep(.30,-.10,five(m*(p-vec2(.16,-.24)),r)-.14)); float d=five(m*p,r)-.14; over(k*1.04,E(d)); vec2 q=m*p; float a=atan(q.x,q.y)/1.256637; over(k*vec3(.90,.72,.42),E(d)*step(.5,fract(a))*.55); return; }
+  for(int i=0;i<7;i++){ float a=float(i)*.8976+.4, r=.5+2.0*sqrt(e); vec2 c=vec2(cos(a),sin(a))*r; float d=five(rot(a+e*4.)*(p-c),.42*(1.-e))-.05; over(mix(k,vec3(1.),float(i%2)*.6),E(d)*(1.-e*e)); } }
+void storm(vec2 p){
+  vec3 k=uCol.rgb; float s=uEx.z; p.y*=1.25; vec2 o_=vec2(.10,-.16); for(int i=0;i<2;i++){ vec2 q=i==0?p-o_:p; float d=length(q-vec2(0.,.12))-.80; d=min(d,length(q-vec2(.86,-.18+.08*sin(s)))-.52); d=min(d,length(q+vec2(.84,.16+.08*cos(s)))-.55); d=min(d,length(q-vec2(.42,.40))-.46); d=max(d,-q.y-.58);
+    if(i==0) over(vec3(.06,.03,.12),.34*smoothstep(.22,-.08,d)); else { over(mix(k*.62,k*1.25,smoothstep(-.6,.9,q.y)),E(d)); over(k*1.65,E(abs(d+.045)-.018)*step(-.40,q.y)*.55); } }
+  float fl=step(.90,fract(uEx.w*.55+s)); vec2 b=p-vec2(.05,-.92); float zx=b.y>.08?-.10-(b.y-.40)*.75:b.y>-.08?.14-(.08-b.y)*2.2:.0+(b.y+.42)*-.62-.0; float z=max(abs(b.x-zx*.8)-.085*smoothstep(-.48,.05,b.y)-.012,abs(b.y)-.42); over(vec3(1.,.88,.42),E(z)*(.55+.45*fl)); glow(vec3(1.,.8,.4)*exp(-max(z,0.)*9.)*.35*fl); }
 void main(){
   vec2 q=(gl_FragCoord.xy-uV.xy)/uV.zw; if(uFlip>.5) q.y=1.-q.y;
-  if(uKind==11){ o=texture(uTex,vec2(q.x,1.-q.y))*uCol.a; return; }
+  if(uKind==20){ o=texture(uTex,vec2(q.x,1.-q.y))*uCol.a; return; }
   vec2 n=q*2.-1., p=n*uBox.xy+vec2(0.,uBox.z); float l=length(p), t=uEx.w, s=uEx.z; vec3 k=uCol.rgb;
   if(uKind<2) car(p,uKind==0); else if(uKind==2) truck(p); else if(uKind==3) ship(p); else if(uKind==4) rock(p);
   else if(uKind==5){ float d=length(vec2(p.x,max(abs(p.y)-1.,0.))); over(vec3(1.),E(d-.16)); glow(k*exp(-d*3.6)*.9); }
@@ -598,6 +620,7 @@ void main(){
   else if(uKind==7){ vec2 w=rot(uEx.x)*p; float b=max(-w.x,0.), tr=exp(-pow(w.y/(.55*exp(-b*.55)),2.))*exp(-b*.95/max(uEx.y,.05))*step(w.x,0.)*uEx.y; glow(k*tr*.75);
     over(mix(vec3(1.),k,smoothstep(.2,.8,l)),E(l-.72)); glow(k*exp(-max(l-.7,0.)*2.4)*.75*(1.+.12*sin(t*5.))); }
   else if(uKind==8){ float pu=1.+.12*sin(t*3.+s*3.); vec2 a=abs(rot(.785*sin(t*.4+s))*p); glow(k*exp(-min(a.x,a.y)*16.)*exp(-l*1.7)*.9); over(mix(vec3(1.,1.,.95),k,smoothstep(0.,.6,l)),E(l-.50*pu)); glow(k*exp(-max(l-.5,0.)*2.5)*.6*pu); }
+  else if(uKind==10) plane(p); else if(uKind==11) storm(p); else if(uKind==12) star(p);
   else { float a=atan(p.y,p.x), r=.62+.32*abs(fract(a*1.2732+t*.35)-.5)+.04*sin(t*9.+s); over(vec3(.10,.0,.02),E(l-r)); glow(k*(exp(-abs(l-r)*11.)*1.1+exp(-max(l-r,0.)*2.2)*.42)); over(vec3(1.,.75,.70),E(l-.13-.03*sin(t*7.+s))); }
   o=C*smoothstep(0.,.14,min(1.-abs(n.x),1.-abs(n.y)))*uCol.a; }";
     }

@@ -14,6 +14,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        run: .\araclar\surum-denetle.ps1 -Etiket $env:GITHUB_REF_NAME
       - name: Test
         shell: powershell
         run: .\test.ps1

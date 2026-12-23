@@ -18,7 +18,21 @@ namespace WpMotor
         static Win.WndProc proc;
         public volatile bool DisplayOff;
 
-        public IntPtr BaseWindow { get { return msgWnd; } }
+        IntPtr surface;
+        /// <summary>
+        /// OpenGL bağlamının üstünde kurulduğu gizli pencere. Pencerenin piksel biçimi bir kez seçilir ve değişmez; sürücü
+        /// yenilendiyse eskisi işe yaramaz. Bu yüzden her kuruluşta yenisi açılır.
+        /// </summary>
+        public IntPtr NewSurface()
+        {
+            Run(delegate
+            {
+                if (surface != IntPtr.Zero) Win.DestroyWindow(surface);
+                surface = Win.CreateWindowEx(0x80, "WpMotorYuzey", "WP MOTOR", WS_POPUP, 0, 0, 8, 8, IntPtr.Zero, IntPtr.Zero,
+                    Win.GetModuleHandle(null), IntPtr.Zero);
+            });
+            return surface;
+        }
 
         public DesktopHost()
         {
@@ -58,15 +72,29 @@ namespace WpMotor
                     Action a = null;
                     lock (jobs)
                         if (jobs.Count > 0) a = jobs.Dequeue();
-                    if (a != null) a();
+                    if (a != null) Safe(a);
                     return IntPtr.Zero;
-                case 0x113: if (tick != null) tick(); return IntPtr.Zero; // WM_TIMER
-                case 0x312: if (Hotkey != null) Hotkey(w.ToInt32()); return IntPtr.Zero; // WM_HOTKEY
-                case 0x84: return new IntPtr(-1); // WM_NCHITTEST -> HTTRANSPARENT
+                case 0x113: if (tick != null) Safe(tick); return IntPtr.Zero; // WM_TIMER
+                case 0x312:
+                    if (Hotkey != null) Safe(delegate { Hotkey(w.ToInt32()); });
+                    return IntPtr.Zero; // WM_HOTKEY
+                case 0x84: return new IntPtr(tops.Contains(h) ? 1 : -1); // WM_NCHITTEST -> HTCLIENT ya da HTTRANSPARENT
+                case 0x20: // WM_SETCURSOR
+                    if (!tops.Contains(h)) break;
+                    SetCursor(IntPtr.Zero);
+                    return new IntPtr(1);
+                case 0x21: if (tops.Contains(h)) return new IntPtr(3); break; // WM_MOUSEACTIVATE -> MA_NOACTIVATE
                 case 0x14: return new IntPtr(1); // WM_ERASEBKGND
                 case 0x218: if (w.ToInt64() == 0x8013 && l != IntPtr.Zero) DisplayOff = Marshal.ReadInt32(l, 20) == 0; return new IntPtr(1);
             }
             return Win.DefWindowProc(h, m, w, l);
+        }
+
+        /// <summary>Pencere yordamından kaçan bir hata bütün programı kapatırdı.</summary>
+        static void Safe(Action a)
+        {
+            try { a(); }
+            catch (Exception e) { Log.Write("masaüstü", e); }
         }
 
         [DllImport("user32.dll")] static extern IntPtr SetTimer(IntPtr h, IntPtr id, uint ms, IntPtr proc);
@@ -94,21 +122,45 @@ namespace WpMotor
             finally { WTSFreeMemory(d); }
         }
 
-        /// <summary>Ctrl+Alt+F9 duraklat, F10 sonraki sahne, F11 widget'ları gizle. Alınamayanları döndürür.</summary>
-        public string SetHotkeys(bool on)
+        /// <summary>Kısayolları Windows'a kaydeder; başka bir programın tuttuğu için alınamayan işleri döndürür.</summary>
+        public string[] SetHotkeys(Dictionary<string, string> keys)
         {
-            string bad = "";
+            var bad = new List<string>();
             Run(delegate
             {
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < Shortcut.Ids.Length; i++) UnregisterHotKey(msgWnd, i + 1);
+                for (int i = 0; i < Shortcut.Ids.Length; i++)
                 {
-                    UnregisterHotKey(msgWnd, i + 1);
-                    if (on && !RegisterHotKey(msgWnd, i + 1, 0x4003, (uint)(0x78 + i)))
-                        bad += (bad == "" ? "" : ", ") + "Ctrl+Alt+F" + (9 + i);
+                    string s;
+                    uint mods, key;
+                    if (!keys.TryGetValue(Shortcut.Ids[i], out s) || !Shortcut.Parse(s, out mods, out key)) continue;
+                    if (!RegisterHotKey(msgWnd, i + 1, 0x4000 | mods, key)) bad.Add(Shortcut.Ids[i]); // 0x4000: basılı tutunca yinelenmez
                 }
             });
-            return bad == "" ? null : bad;
+            return bad.ToArray();
         }
+
+        readonly HashSet<IntPtr> tops = new HashSet<IntPtr>(); // yalnızca bu iş parçacığında kullanılır
+        /// <summary>
+        /// Boştayken her şeyin üstünü örten yüzey. Öne geçip odağı almaz ama fareyi kendi tutar; uyandıran tıklama alttaki programa gitmez.
+        /// </summary>
+        public IntPtr CreateTop(RECT r)
+        {
+            IntPtr res = IntPtr.Zero;
+            Run(delegate
+            {
+                IntPtr w = Win.CreateWindowEx(0x80000 | 0x08000000 | 0x80 | 0x8, "WpMotorYuzey", "WP MOTOR", WS_POPUP, r.L, r.T, r.W, r.H,
+                    IntPtr.Zero, IntPtr.Zero, Win.GetModuleHandle(null), IntPtr.Zero);
+                if (w == IntPtr.Zero) return;
+                tops.Add(w);
+                Win.SetLayeredWindowAttributes(w, 0, 0, 2); // ilk kareye dek saydam
+                Win.SetWindowPos(w, new IntPtr(-1), r.L, r.T, r.W, r.H, 0x10 | 0x40);
+                res = w;
+            });
+            return res;
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr c);
 
         public void Run(Action a)
         {
@@ -120,7 +172,7 @@ namespace WpMotor
                     finally { done.Set(); }
                 });
             Win.PostMessage(msgWnd, WM_RUN, IntPtr.Zero, IntPtr.Zero);
-            done.WaitOne(8000);
+            if (done.WaitOne(8000)) done.Dispose(); // zaman aşımında iş hâlâ Set çağırabilir
         }
 
         /// <summary>Ekranın üstüne, masaüstü simgelerinin altına bir yüzey açar.</summary>
@@ -186,7 +238,11 @@ namespace WpMotor
 
         public void Destroy(IntPtr w)
         {
-            Run(delegate { if (Win.IsWindow(w)) Win.DestroyWindow(w); });
+            Run(delegate
+            {
+                tops.Remove(w);
+                if (Win.IsWindow(w)) Win.DestroyWindow(w);
+            });
         }
     }
 }

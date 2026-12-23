@@ -17,16 +17,25 @@ It is one small program, under 1 MB. It builds with the C# compiler that comes w
 ## Features
 
 **Scenes**
-- 20 built-in scenes, plus one for your own photo and one for your own video
-- Automatic change on a timer or by time of day, optionally limited to your favorites
-- Three small games you play right on the wallpaper: weave through traffic on Neon Road, shoot asteroids in the space scenes, collect lights in the forest and under the sea
+- 29 built-in scenes, plus a library for your own photos, GIFs and videos; each has its own name and settings
+- One scene across all displays, or a different one on each
+- Snow, fog, rain or leaves over your own photos
+- Playlists with their own timing and transitions
+- Rules that pick the scene by time of day, weather, season or open app
+- Four small games you play right on the wallpaper: weave through traffic on Neon Road, shoot asteroids in the space scenes, collect lights in the forest and under the sea, fly a paper plane
+- [Have an AI write your own scene](docs/ai-scene-guide.md): write what you want, give the ready-made prompt to a chat, paste the answer back
+- Share a scene as a single `.wpsahne` file
+- Video sound (off by default) and playback speed
+- Save any scene as an image, for example for the lock screen
 - A built-in editor with live preview; most single-pass Shadertoy shaders can be pasted in
 
 **Widgets**
-- 15 kinds: digital and analog clock, calendar, weather, sun and moon, system, now playing, to-do, note, countdown, world clock, Windows controls, focus timer, photo and time progress
+- 22 kinds: digital and analog clock, calendar, weather, sun and moon, system, now playing, lyrics, to-do, habits, note, countdown, world clock, Windows controls, shortcuts, battery, maintenance, focus timer, photo, time progress, news headlines and exchange rates
+- Layouts you can save, switch between and share
 - Tick tasks, write notes, change the volume or the brightness without opening the app
 - Now playing has cover, vinyl and ring looks, a sound wave, and shows the video that is playing in your browser or player
 - The system widget shows load, CPU and graphics temperature, memory and network
+- The maintenance widget frees up memory for a while and cleans up temporary files; it asks before deleting anything
 - Click the weather for the forecast page of your location, the clock for alarms, the date for your calendar
 - Automatic alignment, adjustable text size, four themes
 
@@ -36,7 +45,10 @@ It is one small program, under 1 MB. It builds with the C# compiler that comes w
 - Light and dark theme, or follow Windows
 - Set a photo or video as wallpaper from its right-click menu, or make WP MOTOR the default app for them
 - Lives in the system tray, with quick actions on right-click
-- Slows down on battery and behind full-screen windows, and can pause there completely
+- App rules: pause, free memory or mute video while a program you choose is open
+- Works with high contrast themes and screen readers
+- Global keyboard shortcuts, and an idle display that shows the scene over your windows
+- Light on the PC: about 30 fps while you don't touch the desktop, 15 behind windows that cover it, less on battery. It can also pause there completely
 
 ![Driving game on the wallpaper](docs/game-en.jpg)
 
@@ -57,6 +69,8 @@ The program is not code-signed, so Windows SmartScreen may warn you the first ti
 To uninstall, use Windows Settings > Apps. For the zip version, turn off "Start with Windows" and the right-click menu in Settings, exit from the tray icon and delete the folder.
 
 To open photos and videos with WP MOTOR by default, press "Choose in Windows" under Settings > General. Windows doesn't let programs make this choice for you.
+
+**If it doesn't start properly:** after two failed starts, or when drawing keeps crashing, it goes into safe mode, without the wallpaper and the widgets, so you can pick another scene. You can also start it that way with `"WP MOTOR.exe" --guvenli`. Errors are in `hata.txt` next to the program.
 
 ## Build
 
@@ -90,6 +104,14 @@ void mainImage(out vec4 o, in vec2 p) {
 
 Commented uniforms become controls in the app. Extra inputs such as `iCursor`, `iBass`, `spectrum(x)` and `iSun` are listed in the editor's side panel.
 
+### Or let an AI write it
+
+1. On the "AI" tab, write what you want to see or pick an example.
+2. Press "Copy the prompt" and paste it into the AI chat you use. It holds your wish and all the rules.
+3. Copy the whole answer and press "Paste the answer". WP MOTOR finds the code, tries it, shows a preview and adds it to the gallery if you like it.
+
+If it doesn't work, "Copy the error" gives you the text to send back. The guide is also in [docs/ai-scene-guide.md](docs/ai-scene-guide.md). WP MOTOR itself sends nothing to any AI.
+
 ## Good to know
 
 - **Protected video** (Netflix and similar) can't be captured; Windows returns a black picture, so the cover is shown instead. The same goes for minimized windows.
@@ -99,7 +121,7 @@ Commented uniforms become controls in the app. Extra inputs such as `iCursor`, `
 
 ## Privacy
 
-There is no telemetry and no account. Weather requests go to Open-Meteo with your location rounded to about 1 km. See [PRIVACY.md](PRIVACY.md).
+There is no telemetry and no account. The version check is off until you turn it on. Weather requests go to Open-Meteo with your location rounded to about 1 km. News and exchange rates are fetched only from the source you pick. See [PRIVACY.md](PRIVACY.md).
 
 ## Contributing
 

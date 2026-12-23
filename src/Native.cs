@@ -104,6 +104,7 @@ namespace WpMotor
         [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref RECT r, int n);
         [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -137,17 +138,45 @@ namespace WpMotor
 
     public class MonitorInfo
     {
+        /// <summary>Ekranın kalıcı kimliği (Ekran.cs); okunamazsa Dev ile aynıdır.</summary>
         public string Id;
+        /// <summary>Windows'un o anki adı (\\.\DISPLAY1) ve ekranın model adı.</summary>
+        public string Dev, Model = "";
         public RECT R;
         /// <summary>Görev çubuğunun üst kenarı, ekranın üstünden piksel olarak.</summary>
         public int Bottom;
         public bool Primary;
         public int Hz;
         public string Label;
+        /// <summary>Ana ekran. Hiç ekran okunamadıysa (uzak masaüstü geçişi, kapalı kapak) yer tutan bir ekran; program bu yüzden kapanmaz.</summary>
+        public static MonitorInfo Main(List<MonitorInfo> l)
+        {
+            return l.Find(delegate(MonitorInfo m) { return m.Primary; })
+                ?? (l.Count > 0 ? l[0] : new MonitorInfo { Id = "", Dev = "", Label = "", Hz = 60, Bottom = 1040, Primary = true,
+                R = new RECT { R = 1920, B = 1080 } });
+        }
+
         static volatile List<MonitorInfo> cached;
         static int cachedAt;
         /// <summary>Ekran düzeni değişince çağrılır; sonraki All() yeniden sorar.</summary>
-        public static void Forget() { cached = null; }
+        public static void Forget()
+        {
+            ids = null;
+            cached = null;
+        }
+
+        static volatile Dictionary<string, KeyValuePair<string, string>> ids;
+        static string idsFor;
+        static int idsAt, idsTries;
+        /// <summary>
+        /// Kimliği okunamayan ekran kaldıysa iki saniye arayla, en çok on kez yeniden sorulur. Uyanırken ya da ekran takılırken sorgu
+        /// geçici olarak başarısız olabilir; kimliği hiç olmayan ekranlar (uzak masaüstü) içinse sorgu sürüp gitmez.
+        /// </summary>
+        internal static bool AskAgain(bool missing, int tries, int ms) { return missing && tries < 10 && (uint)ms >= 2000; }
+        /// <summary>Kimlikleri okur; testler değiştirir.</summary>
+        internal static Func<Dictionary<string, KeyValuePair<string, string>>> ReadIds = DisplayIds.Read;
+        /// <summary>Önce okunamayan bir kimlik sonradan bulundu: ayarlar artık o ekranla eşleşir.</summary>
+        public static event Action Identified;
         /// <summary>Bağlı ekranlar, soldan sağa. Yarım saniye önbellekte tutulur; dönen liste değiştirilmez.</summary>
         public static List<MonitorInfo> All()
         {
@@ -173,12 +202,38 @@ namespace WpMotor
                     int hz = 60;
                     if (Win.EnumDisplaySettings(i.szDevice, -1, ref d) && d.dmDisplayFrequency > 20)
                         hz = d.dmDisplayFrequency;
-                    l.Add(new MonitorInfo { Id = i.szDevice, R = i.rcMonitor, Bottom = i.rcWork.B - i.rcMonitor.T, Primary = (i.dwFlags & 1) != 0,
-                        Hz = hz });
+                    l.Add(new MonitorInfo { Id = i.szDevice, Dev = i.szDevice, R = i.rcMonitor, Bottom = i.rcWork.B - i.rcMonitor.T,
+                        Primary = (i.dwFlags & 1) != 0, Hz = hz });
                 }
                 return true;
             }, IntPtr.Zero);
             l.Sort(delegate(MonitorInfo a, MonitorInfo b) { return a.R.L != b.R.L ? a.R.L.CompareTo(b.R.L) : a.R.T.CompareTo(b.R.T); });
+            // Kimlik sorgusu ağırca olduğu için yalnızca ekran düzeni değişince yinelenir.
+            string layout = string.Join("|", l.ConvertAll(delegate(MonitorInfo m) { return m.Dev; }).ToArray());
+            var map = ids;
+            bool first = map == null || idsFor != layout;
+            Func<Dictionary<string, KeyValuePair<string, string>>, int> known = delegate(Dictionary<string, KeyValuePair<string, string>> q)
+            {
+                return l.FindAll(delegate(MonitorInfo m) { return q.ContainsKey(m.Dev); }).Count;
+            };
+            if (first || AskAgain(known(map) < l.Count, idsTries, unchecked(Environment.TickCount - idsAt)))
+            {
+                int before = first ? l.Count : known(map);
+                idsTries = first ? 0 : idsTries + 1;
+                idsAt = Environment.TickCount;
+                idsFor = layout;
+                var got = ReadIds();
+                if (first || known(got) > before) ids = map = got;
+                Action a = Identified;
+                if (known(map) > before && a != null) a();
+            }
+            foreach (MonitorInfo m in l)
+            {
+                KeyValuePair<string, string> v;
+                if (!map.TryGetValue(m.Dev, out v)) continue;
+                m.Id = v.Key;
+                m.Model = v.Value;
+            }
             for (int k = 0; k < l.Count; k++)
                 l[k].Label = L.T("Ekran ") + (k + 1) + (l[k].Primary && l.Count > 1 ? L.T(" (ana)") : "");
             return l;
@@ -203,6 +258,10 @@ namespace WpMotor
         [DllImport("gdi32.dll")] public static extern bool SwapBuffers(IntPtr dc);
         [DllImport(D)] public static extern IntPtr wglCreateContext(IntPtr dc);
         [DllImport(D)] public static extern bool wglMakeCurrent(IntPtr dc, IntPtr rc);
+        [DllImport(D)] static extern IntPtr wglGetCurrentDC();
+        [DllImport(D)] static extern IntPtr wglGetCurrentContext();
+        /// <summary>Bağlam zaten o penceredeyse dokunmaz: sürücü boş geçişte bile kuyruğu boşaltır.</summary>
+        public static bool Use(IntPtr dc, IntPtr rc) { return wglGetCurrentDC() == dc && wglGetCurrentContext() == rc || wglMakeCurrent(dc, rc); }
         [DllImport(D)] public static extern bool wglDeleteContext(IntPtr rc);
         [DllImport(D, CharSet = CharSet.Ansi)] public static extern IntPtr wglGetProcAddress(string n);
         [DllImport(D)] public static extern void glClear(uint m);
@@ -274,6 +333,8 @@ namespace WpMotor
         public static DQi glGetQueryObjectiv;
         public static DQ64 glGetQueryObjectui64v;
         public static DSwap wglSwapIntervalEXT;
+        /// <summary>Sürücü sıfırlanınca haber verir; eski sürücülerde yoktur (null).</summary>
+        public static U_ glGetGraphicsResetStatusARB;
 
         public const uint TEX2D = 0x0DE1, FB = 0x8D40, RGBA = 0x1908, BGRA = 0x80E1, RED = 0x1903, RG = 0x8227, UBYTE = 0x1401, FLOAT = 0x1406,
             HALF = 0x140B;
@@ -281,6 +342,8 @@ namespace WpMotor
 
         static PFD pfd;
         static int format;
+        /// <summary>Sürücü değiştiyse eski piksel biçiminin numarası artık başka bir biçimi gösterebilir; yeniden seçilir.</summary>
+        public static void Forget() { format = 0; }
 
         public static bool PrepareDc(IntPtr dc)
         {
@@ -297,30 +360,54 @@ namespace WpMotor
         public static IntPtr CreateContext(IntPtr dc)
         {
             PrepareDc(dc);
-            IntPtr tmp = wglCreateContext(dc);
-            if (tmp == IntPtr.Zero || !wglMakeCurrent(dc, tmp))
-                throw new Exception(L.T("OpenGL bağlamı oluşturulamadı."));
-            var create = (DCtx)Load("wglCreateContextAttribsARB", typeof(DCtx));
-            if (create == null) throw new Exception(L.T("Ekran kartı sürücüsü OpenGL 3.3 desteklemiyor."));
-            IntPtr rc = create(dc, IntPtr.Zero, new[] { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 });
-            if (rc == IntPtr.Zero) throw new Exception(L.T("Ekran kartı sürücüsü OpenGL 3.3 desteklemiyor."));
-            wglMakeCurrent(dc, rc);
-            wglDeleteContext(tmp);
+            IntPtr tmp = wglCreateContext(dc), rc = IntPtr.Zero;
+            try
+            {
+                if (tmp == IntPtr.Zero || !wglMakeCurrent(dc, tmp))
+                    throw new Exception(L.T("OpenGL bağlamı oluşturulamadı."));
+                var create = (DCtx)Load("wglCreateContextAttribsARB", typeof(DCtx));
+                if (create == null) throw new Exception(L.T("Ekran kartı sürücüsü OpenGL 3.3 desteklemiyor."));
+                // Sürücü sıfırlanınca bağlam "kayıp" sayılsın; bunu bilmeyen sürücüde sade bağlam açılır.
+                rc = create(dc, IntPtr.Zero, new[] { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0x8256, 0x8252, 0 });
+                if (rc == IntPtr.Zero) rc = create(dc, IntPtr.Zero, new[] { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 });
+                if (rc == IntPtr.Zero) throw new Exception(L.T("Ekran kartı sürücüsü OpenGL 3.3 desteklemiyor."));
+                wglMakeCurrent(dc, rc);
+                Ready();
+                return rc;
+            }
+            catch (Exception)
+            {
+                // Yarım kalan her deneme bir bağlam bırakırdı; motor sürücü gelene dek defalarca dener.
+                wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+                if (rc != IntPtr.Zero) wglDeleteContext(rc);
+                throw;
+            }
+            finally { if (tmp != IntPtr.Zero) wglDeleteContext(tmp); }
+        }
+
+        /// <summary>İşlevleri yükler ve hiç değişmeyen durumu kurar.</summary>
+        static void Ready()
+        {
             foreach (FieldInfo f in typeof(GL).GetFields(BindingFlags.Public | BindingFlags.Static))
             {
                 if (!typeof(Delegate).IsAssignableFrom(f.FieldType)) continue;
                 Delegate d = Load(f.Name, f.FieldType);
-                if (d == null && !f.Name.StartsWith("wgl")) throw new Exception(L.T("OpenGL işlevi eksik: ") + f.Name);
+                if (d == null && !f.Name.StartsWith("wgl") && !f.Name.EndsWith("ARB"))
+                    throw new Exception(L.T("OpenGL işlevi eksik: ") + f.Name);
                 f.SetValue(null, d);
             }
+            storage = (DStorage)Load("glTexStorage2D", typeof(DStorage));
             uint vao;
             glGenVertexArrays(1, out vao);
             glBindVertexArray(vao);
             glPixelStorei(0x0CF5, 1);
             glPixelStorei(0x0D05, 1);
             glEnable(0x8642); // PROGRAM_POINT_SIZE
-            return rc;
         }
+
+        /// <summary>Yalnızca ekran kartının yazacağı boş doku. glTexImage2D'de sürücü ayrıca ana bellekte bir kopya tutar.</summary>
+        public delegate void DStorage(uint t, int levels, int fi, int w, int h);
+        static DStorage storage; // OpenGL 4.2; yoksa eski yol
 
         static Delegate Load(string n, Type t)
         {
@@ -335,7 +422,8 @@ namespace WpMotor
             uint t;
             glGenTextures(1, out t);
             glBindTexture(TEX2D, t);
-            glTexImage2D(TEX2D, 0, ifmt, w, h, 0, fmt, type, data);
+            if (data == IntPtr.Zero && !mips && storage != null) storage(TEX2D, 1, ifmt, w, h);
+            else glTexImage2D(TEX2D, 0, ifmt, w, h, 0, fmt, type, data);
             glTexParameteri(TEX2D, 0x2801, mips ? 0x2703 : linear ? 0x2601 : 0x2600);
             glTexParameteri(TEX2D, 0x2800, linear ? 0x2601 : 0x2600);
             glTexParameteri(TEX2D, 0x2802, repeat ? 0x2901 : 0x812F);

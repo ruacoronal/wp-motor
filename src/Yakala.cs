@@ -78,7 +78,7 @@ namespace WpMotor
             string key = null;
             long look = 0;
             int bad = 0;
-            while (bad < 6)
+            while (true)
             {
                 Music.Info i = Music.Now;
                 bool want = clock.ElapsedMilliseconds - Interlocked.Read(ref wantedAt) < 2000 && i != null && i.Playing;
@@ -115,13 +115,14 @@ namespace WpMotor
                     if (s != null) s.Step();
                     bad = 0;
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
                     // Pencere kapandı, ekran kartı sıfırlandı ya da eski Windows: bir süre sonra yeniden denenir.
                     bad++;
+                    Log.Write("video yakalama", e);
                     if (s != null) s.Dispose();
                     s = null;
-                    look = clock.ElapsedMilliseconds + 4000;
+                    look = clock.ElapsedMilliseconds + 2000 + Music.Backoff(bad) * 1000;
                 }
                 Thread.Sleep(30);
             }

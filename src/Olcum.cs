@@ -59,14 +59,18 @@ namespace WpMotor
 
             Wait(4);
             Sample(u, "Pencere kapalı", seconds);
-            u.Build();
-            u.w.ShowActivated = false;
-            u.w.ShowInTaskbar = false;
-            u.w.WindowState = WindowState.Normal;
-            u.w.WindowStartupLocation = WindowStartupLocation.Manual;
-            u.w.Left = -9000;
-            u.w.Top = 0;
-            u.w.Show();
+            Action open = delegate
+            {
+                u.Build();
+                u.w.ShowActivated = false;
+                u.w.ShowInTaskbar = false;
+                u.w.WindowState = WindowState.Normal;
+                u.w.WindowStartupLocation = WindowStartupLocation.Manual;
+                u.w.Left = -9000;
+                u.w.Top = 0;
+                u.w.Show();
+            };
+            open();
             Wait(5);
             Sample(u, "Galeri", seconds);
             u.F<RadioButton>("SekWidget").IsChecked = true;
@@ -78,6 +82,19 @@ namespace WpMotor
             u.w.Close();
             Wait(5);
             Sample(u, "Pencere yeniden kapalı", seconds);
+            for (int i = 1; i <= 10; i++) // düz kalmalı; artıyorsa pencereden bir şey kalıyordur
+                {
+                    open();
+                    Wait(4);
+                    u.F<RadioButton>("SekWidget").IsChecked = true;
+                    Wait(1);
+                    u.AyarSec("genel");
+                    u.F<RadioButton>("SekAyar").IsChecked = true;
+                    Wait(1);
+                    u.w.Close();
+                    Wait(5);
+                    Sample(u, i + ". açıp kapatma", 1);
+                }
             u.quitting = true;
             u.eng.Stop();
             u.app.Shutdown();

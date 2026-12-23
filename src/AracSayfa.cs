@@ -28,10 +28,7 @@ namespace WpMotor
         MonitorInfo WMonitor()
         {
             var ms = MonitorInfo.All();
-            return ms.FirstOrDefault(delegate(MonitorInfo m) { return m.Id == wMon; }) ?? ms.FirstOrDefault(delegate(MonitorInfo m)
-            {
-                return m.Primary;
-            }) ?? ms.First();
+            return ms.FirstOrDefault(delegate(MonitorInfo m) { return m.Id == wMon; }) ?? MonitorInfo.Main(ms);
         }
 
         WidgetCfg Sel()
@@ -81,14 +78,13 @@ namespace WpMotor
             WInspect();
         }
 
+        static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         TextBlock Icon(string g, double size)
         {
             return new TextBlock
             {
-                Text = g,
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                TextAlignment = TextAlignment.Center
+                Text = g, FontFamily = IconFont, FontSize = size, HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center
             };
         }
 
@@ -178,8 +174,30 @@ namespace WpMotor
         }
 
         // ---- canlı ekran ----
+        /// <summary>Widget'ın çerçevesi. Izgaranın kendisi ekran okuyucuya görünmez; bu, adıyla ve yeriyle görünür.</summary>
+        class Frame_ : Grid
+        {
+            class Peer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+            {
+                public Peer(Frame_ f) : base(f) { }
+                protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()
+                {
+                    return System.Windows.Automation.Peers.AutomationControlType.Custom;
+                }
+                protected override string GetLocalizedControlTypeCore() { return "widget"; }
+                protected override bool IsControlElementCore() { return true; }
+            }
+
+            protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new Peer(this); }
+        }
+
         void WFrames()
         {
+            string focused = frames.Where(delegate(KeyValuePair<string, Grid> f) { return f.Value.IsKeyboardFocusWithin;
+                }) .Select(delegate(KeyValuePair<string, Grid> f)
+            {
+                return f.Key;
+            }).FirstOrDefault();
             var cv = F<Canvas>("WTuval");
             cv.Children.Clear();
             frames.Clear();
@@ -187,7 +205,8 @@ namespace WpMotor
             foreach (WidgetCfg q in list)
             {
                 WidgetCfg c = q;
-                var g = new Grid { Background = Brushes.Transparent, Cursor = Cursors.SizeAll, Focusable = true, FocusVisualStyle = null };
+                var g = new Frame_ { Background = Brushes.Transparent, Cursor = Cursors.SizeAll, Focusable = true, FocusVisualStyle = null };
+                AutomationProperties.SetHelpText(g, L.T("Ok tuşları taşır, artı ve eksi boyutlandırır, Delete kaldırır, Esc seçimi bırakır."));
                 AutomationProperties.SetName(g, L.T(WKind.Of(c.Kind).Name));
                 g.Children.Add(new Rectangle { RadiusX = 9, RadiusY = 9, Margin = new Thickness(-4), StrokeThickness = 1.5,
                     IsHitTestVisible = false });
@@ -222,6 +241,9 @@ namespace WpMotor
             }
             Banner(list.Count);
             WLayout();
+            Grid again;
+            if (focused != null && (frames.TryGetValue(focused, out again) || (again = frames.Values.FirstOrDefault()) != null))
+                again.Focus();
         }
 
         /// <summary>Canlı ekranın ortasındaki yazı: ekran kapalı, widget'lar gizli ya da hiç widget yok.</summary>
@@ -269,6 +291,8 @@ namespace WpMotor
             g.Height = p.Height * wk;
             Canvas.SetLeft(g, p.X * wk);
             Canvas.SetTop(g, p.Y * wk);
+            AutomationProperties.SetItemStatus(g,
+                L.F("soldan {0}, üstten {1}, boyut {2}", Math.Round(p.X), Math.Round(p.Y), L.Percent(Math.Round(c.Scale * 100))));
             eng.Nudge();
         }
 
@@ -413,6 +437,15 @@ namespace WpMotor
             if (e.Key == Key.Escape)
             {
                 WSelect(null);
+                e.Handled = true;
+                return;
+            }
+            float grow = e.Key == Key.Add || e.Key == Key.OemPlus ? .05f : e.Key == Key.Subtract || e.Key == Key.OemMinus ? -.05f : 0;
+            if (grow != 0)
+            {
+                WScale(c, c.Scale + grow);
+                Later();
+                WInspect();
                 e.Handled = true;
                 return;
             }
@@ -574,10 +607,12 @@ namespace WpMotor
         void WOption(StackPanel p, WidgetCfg c, WOpt o)
         {
             if (o.Kind == "text" || o.Kind == "lines" || o.Kind == "date") return; // masaüstünde, widget'ın üstünde yazılır
+            if (WMore(p, c, o)) return;
             Action<string> put = delegate(string v)
             {
                 c.Set(o.Key, v);
                 Later();
+                Feeds.Kick();
                 if (c.Kind == "saat" && o.Key == "tarih") Put(c, WMonitor());
             };
             if (o.Kind == "toggle")
@@ -721,6 +756,19 @@ namespace WpMotor
             };
             sw.Children.Add(own);
             WRow(p, L.T("Vurgu rengi"), sw);
+            sw.IsEnabled = !set.AccentScene;
+            sw.Opacity = set.AccentScene ? .4 : 1;
+            var tint = new CheckBox { Content = L.T("Rengi sahneden al"), IsChecked = set.AccentScene, Margin = new Thickness(0, -6, 0, 18) };
+            AutomationProperties.SetHelpText(tint, L.T("Kapatınca seçtiğin renk geri gelir."));
+            tint.Click += delegate
+            {
+                set.AccentScene = tint.IsChecked == true;
+                sw.IsEnabled = !set.AccentScene;
+                sw.Opacity = set.AccentScene ? .4 : 1;
+                WChanged();
+                eng.Nudge();
+            };
+            p.Children.Add(tint);
             var cl = new CheckBox { Content = L.T("Masaüstünde tıklanabilir"), IsChecked = set.WClicks };
             cl.Click += delegate
             {
@@ -789,6 +837,7 @@ namespace WpMotor
                 presets.Children.Add(b);
             }
             WRow(p, L.T("Hazır düzenler"), presets);
+            LayoutRows(p);
         }
 
         /// <summary>Ad ve ardından "tür:boy" sırası. Sağ üstten başlayarak dizilir.</summary>
@@ -817,7 +866,8 @@ namespace WpMotor
             }
             next.AddRange(here.Where(delegate(WidgetCfg c)
             {
-                return c.Get("satirlar").Trim() != "" || c.Get("metin").Trim() != "" || c.Get("dosya") != "";
+                return c.Get("satirlar").Trim() != "" || c.Get("metin").Trim() != "" || c.Get("dosya") != "" || c.Get("klasor") != ""
+                    || c.Get("yollar") != "" || c.Get("kayit") != "" || c.Get("adres") != "";
             }));
             List<WidgetCfg> others = set.Widgets.Except(Widgets.For(set, m.Id)).ToList();
             var placed = new List<WidgetCfg>();

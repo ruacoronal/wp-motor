@@ -50,7 +50,7 @@ namespace WpMotor
         public const int Bands = 64;
         const int N = 2048;
         readonly float[] ring = new float[N];
-        int pos;
+        int pos, still; // still: son duyulan örnekten bu yana gelen sessiz örnek
         readonly float[] smooth = new float[Bands];
         float peak = 0.05f;
         volatile bool want;
@@ -84,6 +84,7 @@ namespace WpMotor
                     Error = null;
                 }
                 catch (Exception e) { Error = e.Message; }
+                still = N; // dinlenemiyor: çubuklar söner
                 for (int i = 0; i < 20 && want; i++)
                 {
                     Thread.Sleep(50);
@@ -114,7 +115,8 @@ namespace WpMotor
             cl.Start();
             this.rate = rate;
             float[] tmp = new float[0];
-            int tick = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double last = 0, look = 1.5;
             try
             {
                 while (want)
@@ -137,23 +139,21 @@ namespace WpMotor
                                 float s = 0;
                                 if (!silent)
                                     for (int c = 0; c < ch; c++) s += tmp[i * ch + c];
-                                ring[pos] = s / Math.Min(ch, 2);
-                                pos = (pos + 1) & (N - 1);
+                                Push(s / Math.Min(ch, 2));
                             }
                         }
                         cap.ReleaseBuffer(fr);
                         cap.GetNextPacketSize(out n);
                     }
+                    double at = sw.Elapsed.TotalSeconds, dt = Math.Min(.1, at - last);
+                    last = at;
                     if (!got)
-                        for (int i = 0; i < 480; i++)
-                        {
-                            ring[pos] = 0;
-                            pos = (pos + 1) & (N - 1);
-                        } // ses yokken paket gelmez
-                    Analyze(0.012f);
-                    Thread.Sleep(10);
-                    if (++tick % 150 == 0)
+                        for (int i = (int)(rate * dt); i > 0; i--) Push(0); // ses yokken paket gelmez
+                    Analyze((float)dt);
+                    Thread.Sleep(Silent ? 50 : 20); // aygıtın tamponu 100 ms tutar
+                    if (at > look)
                     {
+                        look = at + 1.5;
                         IDevice cur;
                         string id2;
                         if (en.GetDefaultAudioEndpoint(0, 0, out cur) >= 0)
@@ -174,19 +174,52 @@ namespace WpMotor
 
         int rate = 48000;
         readonly double[] re = new double[N], im = new double[N];
+        static readonly double[] window = Table(N, delegate(int i) { return 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / N); });
+        static readonly double[] edges = Table(Bands + 1, delegate(int b) { return 35 * Math.Pow(14000.0 / 35, b / (double)Bands); }); // Hz
+        static double[] Table(int n, Func<int, double> f)
+        {
+            var t = new double[n];
+            for (int i = 0; i < n; i++) t[i] = f(i);
+            return t;
+        }
+
+        void Push(float s)
+        {
+            ring[pos] = s;
+            pos = (pos + 1) & (N - 1);
+            still = s != 0 ? 0 : Math.Min(N, still + 1);
+        }
+
+        /// <summary>Halkada hiç ses kalmadı.</summary>
+        bool Silent { get { return still >= N; } }
+
         void Analyze(float dt)
         {
-            for (int i = 0; i < N; i++)
+            if (Silent && Level < 1e-4f)
             {
-                re[i] = ring[(pos + i) & (N - 1)] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * i / N));
-                im[i] = 0;
+                peak = Math.Max(0.02f, peak * (float)Math.Exp(-dt / 6));
+                if (Level != 0)
+                {
+                    Array.Clear(smooth, 0, Bands);
+                    pub = new float[Bands];
+                    Bass = Mid = Treble = Level = 0;
+                }
+                return;
             }
-            Fft(re, im);
             float mx = 0;
             var raw = new float[Bands];
-            for (int b = 0; b < Bands; b++)
+            if (!Silent)
             {
-                double f0 = 35 * Math.Pow(14000.0 / 35, b / (double)Bands), f1 = 35 * Math.Pow(14000.0 / 35, (b + 1) / (double)Bands);
+                for (int i = 0; i < N; i++)
+                {
+                    re[i] = ring[(pos + i) & (N - 1)] * window[i];
+                    im[i] = 0;
+                }
+                Fft(re, im);
+            }
+            for (int b = 0; b < Bands && !Silent; b++)
+            {
+                double f0 = edges[b], f1 = edges[b + 1];
                 double k0 = f0 * N / rate, k1 = Math.Max(f1 * N / rate, k0 + 1);
                 double m = 0;
                 for (int k = Math.Max(1, (int)k0); k <= (int)k1 && k < N / 2; k++)

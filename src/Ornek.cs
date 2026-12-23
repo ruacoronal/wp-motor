@@ -21,7 +21,15 @@ namespace WpMotor
             Weather.Sample(o.ContainsKey("hava") ? (int)o["hava"] : 1);
             Sys.Fake();
             Controls.Fake();
-            if (!o.ContainsKey("bos")) Music.Fake();
+            Care.Fake();
+            Care.FakeAsk(o.ContainsKey("sor") ? new[] { "gecici", "rapor", "kutu" } : new string[0]);
+            if (!o.ContainsKey("bos"))
+            {
+                Music.Fake();
+                Feeds.Fake();
+                Batteries.Fake();
+                Lyrics.Fake("ornek", Music.Now);
+            }
             if (o.ContainsKey("video")) FakeVideo();
             string[][] sets =
             {
@@ -54,7 +62,13 @@ namespace WpMotor
                     "liste M 1500 372 satirlar=[x] Finish the slides\nPay the bill\nCall the barber"), "odak M 1500 558" },
                 new[] { "muzik L 0 0", "muzik L 372 0 gorunum=1", "muzik L 744 0 gorunum=2", "muzik M 1116 0", "muzik M 1116 186 gorunum=1",
                     "muzik M 1116 372 gorunum=2", "muzik S 0 372", "muzik S 186 372 gorunum=1", "muzik S 372 372 gorunum=2",
-                    "muzik M 558 372 renk=0;tayf=0", "muzik M 1500 0 video=0", "muzik S 1500 186 video=0" }
+                    "muzik M 558 372 renk=0;tayf=0", "muzik M 1500 0 video=0", "muzik S 1500 186 video=0" },
+                new[] { Links_("M 0 0"), Links_("S 0 186"), Links_("L 0 372"), Habit_("M 372 0"), Habit_("L 372 186"), "pil M 744 0", "pil S 744 186",
+                    "rss M 1116 0 adres=ornek.example", "rss L 1116 186 adres=ornek.example", "doviz M 744 372 kaynak=1", "doviz S 930 186 kaynak=1",
+                    "soz M 1488 0 klasor=ornek", "soz L 1488 186 klasor=ornek" },
+                new[] { "kisayol M 0 0", "kisayol S 0 186", "aliskanlik M 372 0", "pil M 744 0", "rss M 1116 0", "doviz M 744 372", "doviz S 930 186",
+                    "soz M 1488 0", "cerceve M 372 186" },
+                new[] { "bakim M 0 0", "bakim L 372 0", "bakim S 0 186", "bakim S 186 186 icerik=1", "sistem M 744 0", "sistem L 744 186" }
             };
             foreach (string w in sets[(int)o["ornek"]])
             {
@@ -69,6 +83,26 @@ namespace WpMotor
                 Widgets.MoveTo(c, 32 + int.Parse(p[2]), 32 + int.Parse(p[3]), 1920, 1080);
                 st.Widgets.Add(c);
             }
+        }
+
+        static string Links_(string at)
+        {
+            string w = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            return "kisayol " + at + " yollar="
+                + string.Join("\\n", new[] { w + @"\explorer.exe", w + @"\System32\charmap.exe", w + @"\System32\cmd.exe", w + @"\System32\calc.exe",
+                w + @"\regedit.exe", w + @"\Media" });
+        }
+
+        static string Habit_(string at)
+        {
+            Func<string, int, string> row = delegate(string name, int skip)
+            {
+                var h = new Habit { Name = name };
+                for (int i = 0; i < 20; i++)
+                    if (skip == 0 || i % skip != 1) h.Toggle(DateTime.Today.AddDays(-i));
+                return Habit.Write(new[] { h }, DateTime.Today);
+            };
+            return "aliskanlik " + at + " kayit=" + row(Say("Kitap oku", "Read a book"), 0) + "\\n" + row(Say("Yürüyüş", "Go for a walk"), 5);
         }
 
         /// <summary>Gerçek video yerine basit bir manzara.</summary>
@@ -131,6 +165,21 @@ namespace WpMotor
                 a.Fire = true;
                 a.Left = near != null && near.X < a.X - .015f;
                 a.Right = near != null && near.X > a.X + .015f;
+                return;
+            }
+            var f = game as Flight;
+            if (f != null)
+            {
+                // Sıradaki geçit: uçağın önündeki en yakın bulut sırasının boş kalan ortası.
+                float to = f.Stars.Count > 0 ? f.Y : 0, near = 9;
+                foreach (Flight.Star s in f.Stars)
+                    if (s.X > f.X + .02f && s.X - f.X < near)
+                    {
+                        near = s.X - f.X;
+                        to = s.Y;
+                    }
+                f.Up = to > f.Y + .012f;
+                f.Down = to < f.Y - .012f;
                 return;
             }
             var l = (Lights)game;

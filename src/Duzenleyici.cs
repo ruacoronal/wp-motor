@@ -126,6 +126,7 @@ Multi-pass scenes:
                 Load(null, null, L.English ? BlankEn : Blank);
             };
             F<Border>("Onizleme").Background = Live("");
+            GuideBox();
         }
         bool Discard()
         {
@@ -218,6 +219,7 @@ Multi-pass scenes:
             var t = F<TextBlock>("KodDurum");
             t.Text = e == null ? L.T("Derlendi.") : L.T("Derlenemedi. Önizleme son çalışan sürümü gösteriyor.");
             t.Foreground = e == null ? Br("Soluk") : Br("Hata");
+            CodeError(e == null ? null : e.Length > 3000 ? e.Substring(0, 3000) : e);
             if (e == null) return;
             int n = 0;
             foreach (string l in e.Split('\n'))

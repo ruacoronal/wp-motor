@@ -62,7 +62,7 @@ namespace WpMotor
 
         public static Color Accent(Settings s)
         {
-            try { return ColorTranslator.FromHtml(s.WAccent); }
+            try { return ColorTranslator.FromHtml(s.AccentScene ? Engine.SceneAccent ?? s.WAccent : s.WAccent); }
             catch (Exception) { return Rgb(255, 159, 10); }
         }
 
@@ -75,7 +75,8 @@ namespace WpMotor
             else if (k == "takvim")
                 t = n.ToString("yyyyMMdd") + (Widgets.MonthOffset.TryGetValue(c.Id, out off) ? off : 0);
             else if (k == "hava") t = Weather.Version + n.ToString("ddHH");
-            else if (k == "sistem") t = Sys.Version.ToString();
+            else if (k == "sistem") t = Sys.Version + Care.Key;
+            else if (k == "bakim") t = Care.Key;
             else if (k == "muzik")
             {
                 var i = Music.Now;
@@ -91,6 +92,12 @@ namespace WpMotor
             }
             else if (k == "kontrol") t = Controls.Version.ToString();
             else if (k == "ilerleme") t = n.ToString("ddHH") + n.Minute / 10;
+            else if (k == "cerceve") t = c.Get("klasor") == "" ? "" : Slides.Step(c, n).ToString();
+            else if (k == "aliskanlik") t = n.ToString("yyyyMMdd");
+            else if (k == "pil") t = Batteries.Version.ToString();
+            else if (k == "rss") t = Feeds.Version + n.ToString("ddHH") + n.Minute / 5;
+            else if (k == "doviz") t = Feeds.Version.ToString();
+            else if (k == "soz") t = LyricKey(c);
             return Widgets.Rev + "|" + t;
         }
 
@@ -130,6 +137,7 @@ namespace WpMotor
             line = A(lightTheme ? 30 : 42, ink);
             acc = Accent(set);
             text = TextScale(c, set);
+            clean = set.Clean;
             direct = c.Kind == "liste" || c.Kind == "not";
             Color = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
             HasMask = c.Kind == "saat";
@@ -159,6 +167,13 @@ namespace WpMotor
                     case "cerceve": Photo(); break;
                     case "ilerleme": Progress(); break;
                     case "kontrol": Panel_(); break;
+                    case "kisayol": Shortcuts(); break;
+                    case "aliskanlik": Habits(); break;
+                    case "pil": Power(); break;
+                    case "bakim": Upkeep(); break;
+                    case "rss": Headlines(); break;
+                    case "doviz": Currency(); break;
+                    case "soz": LyricLines(); break;
                 }
                 Labels();
                 g.Flush();
@@ -185,7 +200,9 @@ namespace WpMotor
                 case "gunes": return "yenile:0";
                 case "sistem": return "ac:taskmgr.exe";
                 case "ilerleme": return "cevir:kalan";
-                case "cerceve": return "dosya:dosya";
+                case "cerceve": return c.Get("klasor") != "" ? "slayt:ileri" : "dosya:dosya";
+                case "pil": return "ac:ms-settings:bluetooth";
+                case "bakim": return "bakim:ayar";
                 default: return null;
             }
         }
@@ -828,7 +845,8 @@ namespace WpMotor
                     float heat = v[k].Length > 4 ? (float)v[k][4] : 0;
                     T((string)v[k][3], semi, 15, cx, heat > 0 ? 58 : 63.5f, 0, ink);
                     if (heat > 0) T(Deg(heat), semi, 11.5f, cx, 73, 0, Hot(heat, dim));
-                    T((string)v[k][0], ui, 12, cx, 112, 0, dim);
+                    if (k == 2) FreeButton(cx, 112);
+                    else T((string)v[k][0], ui, 12, cx, 112, 0, dim);
                 }
                 Line(line, 17, 126, w - 17, 126, 1);
                 T("\uE896", glyph, 11, 18, 151, -1, dim);
@@ -841,6 +859,7 @@ namespace WpMotor
             Graph(16, L.T("İşlemci"), Pct(i.Cpu), i.CpuH, acc, i.CpuHeat);
             Graph(94, L.T("Ekran kartı"), Pct(i.Gpu), i.GpuH, Purple, i.GpuHeat);
             Graph(172, L.T("Bellek"), i.RamUsed.ToString("0.0", Tr) + " / " + Math.Round(i.RamTotal) + " GB", i.RamH, Green);
+            FreeButton(w / 2, 185);
             Line(line, 17, 256, w - 17, 256, 1);
             T("Disk", semi, 12.5f, 17, 278, -1, ink);
             T(Math.Round(i.DiskFree) + L.T(" GB boş"), ui, 12.5f, w - 17, 278, 1, dim);
@@ -1228,13 +1247,14 @@ namespace WpMotor
         // ---- fotoğraf çerçevesi ----
         void Photo()
         {
-            string f = c.Get("dosya");
+            string dir = c.Get("klasor"), f = dir != "" ? Slides.File_(c, now) ?? "" : c.Get("dosya");
             Bitmap b = null;
             try { if (f != "" && System.IO.File.Exists(f)) b = PhotoMedia.LoadUpright(f); }
             catch (Exception) { } // bozuk ya da desteklenmeyen dosya: aşağıdaki yönlendirme görünür
             if (b == null)
             {
-                Empty("\uE91B", f == "" ? L.T("Fotoğraf seç") : L.T("Fotoğraf açılamadı"), c.Size == "S" ? "" : L.T("Seçmek için tıkla"));
+                Empty("\uE91B", dir != "" && f == "" ? L.T("Klasörde fotoğraf yok") : f == "" ? L.T("Fotoğraf seç") : L.T("Fotoğraf açılamadı"),
+                    c.Size == "S" || dir != "" ? "" : L.T("Seçmek için tıkla"));
                 return;
             }
             using (b)

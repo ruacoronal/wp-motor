@@ -348,7 +348,7 @@ void main(){
             if (pv != null && now - pv.Last < every - .002) return;
             MonitorInfo m = MonitorInfo.All().FirstOrDefault(delegate(MonitorInfo q) { return q.Id == Preview; });
             if (m == null) return;
-            GL.wglMakeCurrent(baseDc, rc);
+            GL.Use(baseDc, rc);
             SceneDef d = Find(set.SceneFor(set.SameOnAll ? "*" : m.Id)) ?? scenes.FirstOrDefault();
             if (d == null) return;
             SceneProgram p = Program(d);
@@ -383,14 +383,17 @@ void main(){
                 if (e != null && ReadBack(pv.Pbo, w, h, pv.Frame)) e(pv.Frame);
                 else pv.Frame.Release();
             }
-            if (pv.Inst == null)
+            bool fresh = pv.Inst == null;
+            if (fresh)
             {
                 Target live = targets.FirstOrDefault(delegate(Target q) { return q.M.Id == m.Id; });
                 pv.Inst = new SceneInst(p) { Time = live != null && live.Inst != null ? live.Inst.Time : 20 };
             }
-            SyncMedia(pv.Inst);
+            SyncMedia(pv.Inst, !resting, false); // masaüstü hangi nedenle durduysa (duraklatma, kural, kilit, pil) önizleme de durur
             FrameInput f = BaseInput();
-            pv.Inst.Render(w, h, Paused ? 0 : dt, ref f, Values(d.Id));
+            if (fresh && resting && d.Passes.Count > 1) // geçmişe dayanan sahne boş görünmesin
+                for (int i = 0; i < 30; i++) pv.Inst.Render(w, h, 1 / 30.0, ref f, Values(d.Id));
+            pv.Inst.Render(w, h, resting ? 0 : dt, ref f, Values(d.Id));
             Composite(pv.Fbo, pv.Inst, null, 1, w, h, true);
             DrawWidgets(pv.Fbo, m.Id, pv.Inst, null, 1, w, h, true, false);
             GL.glBindFramebuffer(GL.FB, pv.Fbo);

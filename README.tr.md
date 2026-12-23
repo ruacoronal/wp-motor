@@ -17,16 +17,25 @@ WP MOTOR, masaüstü simgelerinin arkasına hareketli sahneler çizer. Sahneler 
 ## Özellikler
 
 **Sahneler**
-- 20 hazır sahne; ayrıca kendi fotoğrafın ve kendi videon için birer sahne
-- Belirli aralıklarla ya da günün saatine göre kendiliğinden değişme, istersen yalnızca favoriler arasında
-- Doğrudan duvar kağıdında oynanan üç küçük oyun: Neon Yol'da trafikte makas atma, uzay sahnelerinde göktaşı vurma, ormanda ve deniz altında ışık toplama
+- 29 hazır sahne; ayrıca kendi fotoğraf, GIF ve videoların için, her öğesinin kendi adı ve ayarları olan bir kitaplık
+- Bütün ekranlara yayılan tek sahne ya da her ekranda başka bir sahne
+- Kendi fotoğraflarının üstüne kar, sis, yağmur ya da yaprak
+- Kendi süresi ve geçişi olan çalma listeleri
+- Sahneyi günün vaktine, havaya, mevsime ya da açık uygulamaya göre seçen kurallar
+- Doğrudan duvar kağıdında oynanan dört küçük oyun: Neon Yol'da trafikte makas atma, uzay sahnelerinde göktaşı vurma, ormanda ve deniz altında ışık toplama, kâğıt uçak uçurma
+- [Kendi sahneni yapay zekâya yazdırma](docs/yapay-zeka-rehberi.md): ne istediğini yaz, hazır komutu bir sohbete ver, cevabı geri yapıştır
+- Bir sahneyi tek bir `.wpsahne` dosyası olarak paylaşma
+- Video sesi (başta kapalı) ve oynatma hızı
+- Sahneyi resim olarak kaydetme, örneğin kilit ekranı için
 - Canlı önizlemeli düzenleyici; tek geçişli Shadertoy shader'larının çoğu yapıştırılabilir
 
 **Widget'lar**
-- 15 tür: dijital ve analog saat, takvim, hava durumu, güneş ve ay, sistem, şu an çalan, yapılacaklar, not, geri sayım, dünya saati, Windows kontrolleri, odak sayacı, fotoğraf ve zaman
+- 22 tür: dijital ve analog saat, takvim, hava durumu, güneş ve ay, sistem, şu an çalan, şarkı sözü, yapılacaklar, alışkanlıklar, not, geri sayım, dünya saati, Windows kontrolleri, kısayollar, pil, bakım, odak sayacı, fotoğraf, zaman, haber başlıkları ve döviz
+- Kaydedip aralarında geçebildiğin ve paylaşabildiğin düzenler
 - İşleri işaretlemek, not yazmak, sesi ya da parlaklığı değiştirmek için uygulamayı açmak gerekmez
 - "Şu an çalan" kapak, plak ve halka görünümlerine, ses dalgasına sahiptir; tarayıcında ya da oynatıcında açık olan videoyu gösterir
 - Sistem widget'ı yükü, işlemci ve ekran kartı sıcaklığını, belleği ve ağı gösterir
+- Bakım widget'ı belleği geçici olarak boşaltır, geçici dosyaları temizler; silmeden önce sorar
 - Havaya tıklayınca konumunun tahmin sayfası, saate tıklayınca alarm, tarihe tıklayınca takvim açılır
 - Otomatik hizalama, ayarlanabilir yazı boyutu, dört tema
 
@@ -36,7 +45,10 @@ WP MOTOR, masaüstü simgelerinin arkasına hareketli sahneler çizer. Sahneler 
 - Açık ve koyu tema, ya da Windows'u izleme
 - Fotoğraf ve videoyu sağ tık menüsünden duvar kağıdı yapma, WP MOTOR'u bunlar için varsayılan uygulama seçebilme
 - Sistem tepsisinde durur, sağ tıkta hızlı işlemler sunar
-- Pilde ve tam ekran pencerelerin arkasında yavaşlar, istersen tamamen durur
+- Uygulama kuralları: seçtiğin program açıkken duraklatma, belleği boşaltma ya da video sesini kısma
+- Yüksek karşıtlık temaları ve ekran okuyucularla çalışma
+- Her yerde çalışan klavye kısayolları ve boştayken sahneyi pencerelerin üstünde gösterme
+- Bilgisayarı yormaz: masaüstüne dokunmazken 30 kare dolayında, üstünü örten pencerelerin arkasında 15 kareyle çalışır, pilde daha da yavaşlar. İstersen oralarda tamamen durur
 
 ![Duvar kağıdında sürüş oyunu](docs/game-tr.jpg)
 
@@ -57,6 +69,8 @@ Program imzalı olmadığı için Windows SmartScreen ilk açılışta uyarabili
 Kaldırmak için Windows Ayarları > Uygulamalar'ı kullan. Zip sürümünde Ayarlar'dan "Windows açılınca başlat"ı ve sağ tık menüsünü kapat, tepsi simgesinden çık ve klasörü sil.
 
 Fotoğraf ve videoların WP MOTOR ile açılması için Ayarlar > Genel'de "Windows'ta seç"e bas. Windows bu seçimi programların kendi başına yapmasına izin vermez.
+
+**Düzgün açılmazsa:** iki başarısız açılıştan sonra ya da çizim art arda çökerse, başka bir sahne seçebilmen için duvar kağıdı ve widget'lar olmadan güvenli moda geçer. `"WP MOTOR.exe" --guvenli` ile kendin de böyle başlatabilirsin. Hatalar programın yanındaki `hata.txt` dosyasındadır.
 
 ## Derleme
 
@@ -90,6 +104,14 @@ void mainImage(out vec4 o, in vec2 p) {
 
 Açıklaması olan uniform'lar uygulamada ayar olarak görünür. `iCursor`, `iBass`, `spectrum(x)` ve `iSun` gibi ek girdiler düzenleyicinin yan panelinde yazar.
 
+### Ya da yapay zekâya yazdır
+
+1. "Yapay zekâ" sekmesinde ne görmek istediğini yaz ya da bir örnek seç.
+2. "Komutu kopyala" düğmesine bas ve metni kullandığın sohbete yapıştır. İsteğin ve bütün kurallar içindedir.
+3. Cevabın tamamını kopyala ve "Cevabı yapıştır" düğmesine bas. WP MOTOR kodu bulur, dener, önizlemesini gösterir ve istersen galeriye ekler.
+
+Çalışmazsa "Hatayı kopyala" düğmesi, yapay zekâya geri göndereceğin metni verir. Rehber [docs/yapay-zeka-rehberi.md](docs/yapay-zeka-rehberi.md) dosyasında da var. WP MOTOR'un kendisi hiçbir yapay zekâya bir şey göndermez.
+
 ## Bilmekte yarar var
 
 - **Korumalı video** (Netflix ve benzerleri) yakalanamaz; Windows siyah görüntü verir, bu yüzden kapak gösterilir. Simge durumuna küçültülmüş pencereler için de durum aynıdır.
@@ -99,7 +121,7 @@ Açıklaması olan uniform'lar uygulamada ayar olarak görünür. `iCursor`, `iB
 
 ## Gizlilik
 
-Kullanım bilgisi toplanmaz, hesap istenmez. Hava durumu için konumun yaklaşık 1 km'ye yuvarlanıp Open-Meteo'ya gönderilir. Ayrıntılar: [PRIVACY.md](PRIVACY.md).
+Kullanım bilgisi toplanmaz, hesap istenmez. Sürüm denetimi sen açana dek kapalıdır. Hava durumu için konumun yaklaşık 1 km'ye yuvarlanıp Open-Meteo'ya gönderilir. Haberler ve kurlar yalnızca senin seçtiğin kaynaktan alınır. Ayrıntılar: [PRIVACY.md](PRIVACY.md).
 
 ## Katkı
 

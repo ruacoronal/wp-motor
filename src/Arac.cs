@@ -65,7 +65,7 @@ namespace WpMotor
     public class WOpt
     {
         public string Key, Label, Kind, Def;
-        public string[] Items; // Kind: select, combo, toggle, text, lines, date
+        public string[] Items; // Kind: select, combo, toggle, text, lines, date, file, link, folder, apps, habits
         public WOpt(string k, string l, string kind, string def, params string[] items)
         {
             Key = k;
@@ -130,10 +130,29 @@ namespace WpMotor
             new WKind { Id = "odak", Name = "Odak sayacı", Desc = "Çalışma ve mola süreleri", Icon = "\uE7C1", Sizes = "SM",
                 Options = new[] { new WOpt("sure", "Çalışma süresi", "combo", "2", "15 dk", "20 dk", "25 dk", "30 dk", "45 dk", "60 dk", "90 dk"),
                 new WOpt("mola", "Mola süresi", "combo", "1", "3 dk", "5 dk", "10 dk", "15 dk", "20 dk") } },
-            new WKind { Id = "cerceve", Name = "Fotoğraf", Desc = "Seçtiğin bir fotoğraf", Icon = "\uE91B", Sizes = "SML",
-                Options = new[] { new WOpt("dosya", "Fotoğraf", "file", "") } },
+            new WKind { Id = "cerceve", Name = "Fotoğraf", Desc = "Bir fotoğraf ya da klasör gösterisi", Icon = "\uE91B", Sizes = "SML",
+                Options = new[] { new WOpt("dosya", "Fotoğraf", "file", ""), new WOpt("klasor", "Gösteri klasörü", "folder", ""),
+                new WOpt("sure", "Fotoğraf değişsin", "combo", "1", "Dakikada bir", "5 dakikada bir", "15 dakikada bir", "Saatte bir", "Günde bir"),
+                new WOpt("karisik", "Karışık sıra", "toggle", "0") } },
             new WKind { Id = "ilerleme", Name = "Zaman", Desc = "Günün, ayın, yılın yüzdesi", Icon = "\uE9D2", Sizes = "SM",
                 Options = new[] { new WOpt("kalan", "Kalanı göster", "toggle", "0") } },
+            new WKind { Id = "kisayol", Name = "Kısayollar", Desc = "Program, dosya ve klasörler", Icon = "\uE71D", Sizes = "SML",
+                Options = new[] { new WOpt("yollar", "Kısayollar", "apps", "") } },
+            new WKind { Id = "aliskanlik", Name = "Alışkanlıklar", Desc = "Günlük işaret ve seri", Icon = "\uE73E", Sizes = "ML",
+                Options = new[] { new WOpt("kayit", "Alışkanlıklar", "habits", "") } },
+            new WKind { Id = "bakim", Name = "Bakım", Desc = "Belleği boşalt, diski temizle", Icon = "\uEA99", Sizes = "SML",
+                Options = new[] { new WOpt("icerik", "Küçük boyda göster", "select", "0", "Bellek", "Disk") } },
+            new WKind { Id = "pil", Name = "Pil", Desc = "Bilgisayar ve bluetooth aygıtları", Icon = "\uE83F", Sizes = "SM", Options = new WOpt[0] },
+            new WKind { Id = "rss", Name = "Haber başlıkları", Desc = "Seçtiğin RSS kaynağından", Icon = "\uE789", Sizes = "ML",
+                Options = new[] { new WOpt("adres", "RSS ya da Atom adresi", "link", "") } },
+            new WKind { Id = "doviz", Name = "Döviz", Desc = "Günlük resmî kurlar", Icon = "\uE8C7", Sizes = "SM",
+                Options = new[] { new WOpt("kaynak", "Kaynak", "combo", "0", "Seçilmedi", "TCMB", "Avrupa Merkez Bankası"),
+                new WOpt("temel", "Karşılığı", "combo", "0", Feeds.Codes), new WOpt("k1", "1. birim", "combo", "1", Feeds.Codes),
+                new WOpt("k2", "2. birim", "combo", "2", Feeds.Codes), new WOpt("k3", "3. birim", "combo", "3", Feeds.Codes),
+                new WOpt("k4", "4. birim", "combo", "4", Feeds.Codes) } },
+            new WKind { Id = "soz", Name = "Şarkı sözü", Desc = "Kendi .lrc dosyalarından", Icon = "\uE90B", Sizes = "ML",
+                Options = new[] { new WOpt("klasor", "Söz klasörü", "folder", ""),
+                new WOpt("kayma", "Zamanlama", "combo", "2", "1 sn geç", "0,5 sn geç", "Dosyadaki gibi", "0,5 sn erken", "1 sn erken") } },
         };
         public static bool Known(string id)
         {
@@ -154,6 +173,13 @@ namespace WpMotor
             if (Id == "hava" && !r.IsNeutralCulture && !new RegionInfo(r.LCID).IsMetric) c.Opt["birim"] = "1";
             if (Id == "takvim" && r.DateTimeFormat.FirstDayOfWeek == DayOfWeek.Sunday) c.Opt["pazar"] = "1";
             if (Id == "takvim" && !r.Name.EndsWith("-TR")) c.Opt["tatil"] = "0";
+            if (Id == "doviz" && !r.IsNeutralCulture)
+            {
+                int own = Array.IndexOf(Feeds.Codes, new RegionInfo(r.LCID).ISOCurrencySymbol);
+                if (own < 0) own = 1;
+                c.Opt["temel"] = own.ToString();
+                if (own > 0 && own < 5) c.Opt["k" + own] = "5"; // kendi birimi yerine yen
+            }
             return c;
         }
     }

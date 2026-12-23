@@ -11,19 +11,24 @@ using System.Text.RegularExpressions;
 namespace WpMotor
 {
     /// <summary>Ek paket istemeyen birim testleri. Adı "Test" ile biten her statik yöntem çalıştırılır.</summary>
-    static class Testler
+    static partial class Testler
     {
         static string root;
 
         static int Main(string[] a)
         {
+            if (a.Length == 3 && a[0] == "--dene") return Trial.Child(a[1], a[2]); // sahne denemesi kendi sürecini açar
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             root = a.Length > 0 ? a[0] : Directory.GetCurrentDirectory();
             Settings.Root = Path.Combine(Path.GetTempPath(), "wpmotor-test-" + Guid.NewGuid().ToString("N"));
             int bad = 0, all = 0;
-            foreach (MethodInfo m in typeof(Testler).GetMethods(BindingFlags.Static | BindingFlags.NonPublic))
+            // Motor testleri sonda: motorun iş parçacığı ortak ayar klasörünü okur, kendi klasörünü açan testlerle yan yana çalışamaz.
+            foreach (MethodInfo m in typeof(Testler).GetMethods(BindingFlags.Static | BindingFlags.NonPublic) .OrderBy(delegate(MethodInfo x)
             {
-                if (!m.Name.EndsWith("Test")) continue;
+                return x.Name.StartsWith("Motor");
+            }))
+            {
+                if (!m.Name.EndsWith("Test") || a.Length > 1 && !a.Skip(1).Contains(m.Name)) continue; // adı verilenler
                 all++;
                 L.Init("tr");
                 try
@@ -37,6 +42,7 @@ namespace WpMotor
                     Console.WriteLine("KALDI   " + m.Name + ": " + e.InnerException.Message);
                 }
             }
+            StopMotor();
             if (Directory.Exists(Settings.Root)) Directory.Delete(Settings.Root, true);
             Console.WriteLine(bad == 0 ? all + " testin hepsi geçti." : bad + "/" + all + " test kaldı.");
             return bad;
@@ -77,12 +83,15 @@ namespace WpMotor
             string p1 = Installer.Programs, p2 = Installer.Desktop;
             Func<string> r = Installer.RunningFolder;
             Action c = Installer.CloseRunning;
+            Action<string> launch = Installer.Launch;
+            var launched = new List<string>();
             try
             {
                 Installer.Programs = menu;
                 Installer.Desktop = desk;
                 Installer.RunningFolder = delegate { return old; };
                 Installer.CloseRunning = delegate { };
+                Installer.Launch = delegate(string f) { launched.Add(f); };
                 Same(null, Installer.Installed);
                 var o = new Installer.Options { Folder = to, OnDesktop = true };
                 Installer.Install(o, Zip(Installer.Exe, "sahneler/a.glsl", "sahneler/b.glsl"), self, "1.0.0", delegate { });
@@ -98,7 +107,9 @@ namespace WpMotor
                 Installer.RunningFolder = delegate { return to; };
                 File.WriteAllText(Path.Combine(to, "veri", "ayarlar.json"), "yeni ayar");
                 o.OnDesktop = o.WithWindows = o.Files = false;
+                launched.Clear();
                 Installer.Install(o, Zip(Installer.Exe, "sahneler/a.glsl"), self, "1.1.0", delegate { });
+                Same(exe, string.Join("|", launched), "açık olan program yeniden açılmadı");
                 Same("yeni ayar", File.ReadAllText(Path.Combine(to, "veri", "ayarlar.json")));
                 True(!File.Exists(Path.Combine(to, "sahneler", "b.glsl")) && File.Exists(Path.Combine(to, "sahneler", "benim.glsl")),
                     "sahneler karıştı");
@@ -121,6 +132,7 @@ namespace WpMotor
                 Installer.Desktop = p2;
                 Installer.RunningFolder = r;
                 Installer.CloseRunning = c;
+                Installer.Launch = launch;
                 Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Registration.Root, false);
                 Registration.Root = "Software";
             }
@@ -297,7 +309,7 @@ namespace WpMotor
             Same("İki", Settings.Load().City);
             string f = Path.Combine(Settings.Root, "veri", "ayarlar.json");
             File.WriteAllText(f, "yarım kalmış {");
-            Same("", Settings.Load().City);
+            Same("Bir", Settings.Load().City); // son sağlam yedek
             True(File.Exists(f + ".bozuk"), "bozuk dosyanın kopyası saklanmadı");
         }
 
@@ -389,6 +401,7 @@ namespace WpMotor
             Weather.Sample(1);
             Sys.Fake();
             Controls.Fake();
+            Care.Fake();
             foreach (string lang in new[] { "tr", "en" })
             {
                 L.Init(lang);
@@ -414,6 +427,7 @@ namespace WpMotor
             Weather.Sample(1);
             Sys.Fake();
             Controls.Fake();
+            Care.Fake();
             foreach (WKind k in WKind.All)
                 foreach (char size in k.Sizes)
                 {
@@ -640,6 +654,23 @@ namespace WpMotor
             foreach (Match m in attr.Matches(File.ReadAllText(Path.Combine(root, "src", "pencere.xaml"))
                 + File.ReadAllText(Path.Combine(root, "kurulum", "kurulum.xaml"))))
                 yield return WebUtility.HtmlDecode(m.Groups[1].Value);
+            // Açılır kutuların ve düğme sıralarının seçenekleri, çevirisi çizim anında yapılan listeler.
+            var row = new Regex("(?:Combo|Seg)\\(\\s*new\\[\\] \\{([^}]*)\\}");
+            var word = new Regex("\"((?:\\\\.|[^\"\\\\])*)\"");
+            foreach (string f in Directory.GetFiles(Path.Combine(root, "src"), "*.cs"))
+                foreach (Match m in row.Matches(File.ReadAllText(f)))
+                    foreach (Match q in word.Matches(m.Groups[1].Value)) yield return Unescape(q.Groups[1].Value);
+            foreach (string t in new[] { Rotations.Names, Fades.Names, SceneRule.KindNames, SceneRule.Values("gunes"), SceneRule.Values("hava"),
+                SceneRule.Values("mevsim"), Shortcut.Names }.SelectMany(delegate(string[] l)
+            {
+                return l;
+            })) yield return t;
+            foreach (string t in Ui.Wishes) yield return t;
+            foreach (Care.Kind k in Care.Kinds)
+            {
+                yield return k.Name;
+                yield return k.Desc;
+            }
             foreach (WKind k in WKind.All)
             {
                 yield return k.Name;
