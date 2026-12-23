@@ -9,7 +9,7 @@ using System.Threading;
 
 [assembly: AssemblyTitle("WP MOTOR")]
 [assembly: AssemblyProduct("WP MOTOR")]
-[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace WpMotor

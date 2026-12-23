@@ -64,6 +64,12 @@ namespace WpMotor
         public bool UpdateCheck; // günde bir kez yeni sürüm var mı diye sor
         public string UpdateSeen = ""; // bildirilen son sürüm
         public long UpdateAt; // son denetimin anı (UTC, Ticks)
+        public bool UpdateAuto; // yeni sürümü kendiliğinden indir ve kur
+        public bool UpdateAsked; // kendiliğinden güncelleme bir kez önerildi
+        public Release Pending; // inmiş, kurulmayı bekleyen sürüm
+        public string UpdateTo = ""; // kurulumu başlatılan sürüm; açılışta sonucuna bakılır
+        public string UpdateBad = ""; // kurulamayan sürüm, kendiliğinden yeniden denenmez
+        public int UpdateBack; // yeniden açılınca geri gelecekler (Ui.BackPaused, Ui.BackWindow)
         public List<Playlist> Lists = new List<Playlist>();
         public Dictionary<string, string> ListOn = new Dictionary<string, string>(); // ekranın çalma listesi; "*" bütün ekranlar birlikteyken
         public bool UseLists; // sahneyi çalma listesi değiştirsin
@@ -309,6 +315,9 @@ namespace WpMotor
             Files = Files ?? new Dictionary<string, string>();
             Names = Names ?? new Dictionary<string, string>();
             UpdateSeen = UpdateSeen ?? "";
+            UpdateTo = UpdateTo ?? "";
+            UpdateBad = UpdateBad ?? "";
+            if (!Ota.Sound(Pending)) Pending = null;
             Clean = Clean == null ? new Settings().Clean : Clean.Where(delegate(string k)
             {
                 return Care.Kinds.Any(delegate(Care.Kind c) { return c.Id == k; });

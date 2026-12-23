@@ -56,6 +56,8 @@ namespace WpMotor
         /// <summary>Süren iş: ram, tara, sil ya da boş.</summary>
         public static volatile string Job = "";
         static int version, busy;
+        /// <summary>Tarama, silme ya da bellek boşaltma sürüyor.</summary>
+        public static bool Working { get { return busy != 0; } }
 
         // Testler gerçek klasörlere, çöp kutusuna ve programlara dokunmasın diye değiştirilebilir.
         internal static string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

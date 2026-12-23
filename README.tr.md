@@ -62,6 +62,8 @@ WP MOTOR, masaüstü simgelerinin arkasına hareketli sahneler çizer. Sahneler 
 
 Kurmak istemezsen zip dosyasını indir, yazma iznin olan bir klasöre çıkar ve `WP MOTOR.exe` dosyasını çalıştır.
 
+Kurulu kopya kendini güncelleyebilir: **Ayarlar > Hakkında > Yeni sürümü kendiliğinden kur**. Zip sürümü yalnızca haber verir.
+
 Program imzalı olmadığı için Windows SmartScreen ilk açılışta uyarabilir. İstersen kendin derle, tek komut yeterli.
 
 **Gerekenler:** 64 bit Windows 10 ya da 11, .NET Framework 4.8 (güncel Windows sürümlerinde vardır) ve OpenGL 3.3 destekleyen bir ekran kartı. "Şu an çalan" widget'ındaki canlı video için Windows 10 sürüm 1903 ya da sonrası gerekir.
@@ -121,7 +123,7 @@ Açıklaması olan uniform'lar uygulamada ayar olarak görünür. `iCursor`, `iB
 
 ## Gizlilik
 
-Kullanım bilgisi toplanmaz, hesap istenmez. Sürüm denetimi sen açana dek kapalıdır. Hava durumu için konumun yaklaşık 1 km'ye yuvarlanıp Open-Meteo'ya gönderilir. Haberler ve kurlar yalnızca senin seçtiğin kaynaktan alınır. Ayrıntılar: [PRIVACY.md](PRIVACY.md).
+Kullanım bilgisi toplanmaz, hesap istenmez. Sürüm denetimi ve kendiliğinden güncelleme sen açana dek kapalıdır. Hava durumu için konumun yaklaşık 1 km'ye yuvarlanıp Open-Meteo'ya gönderilir. Haberler ve kurlar yalnızca senin seçtiğin kaynaktan alınır. Ayrıntılar: [PRIVACY.md](PRIVACY.md).
 
 ## Katkı
 

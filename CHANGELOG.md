@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+- Automatic updates. The program can download a new version, compare it with the SHA-256 checksum GitHub publishes, and install it while you are away from the PC. It waits while a window, a game, a film or a focus timer is open. If the installation fails, the previous version is put back and reopened, and that version is not tried again by itself
+- "Install now" in the notice about a new version. The window and the paused state come back after the restart
+
+Automatic installation is off until you turn it on, and needs a copy installed with the installer. The zip version still opens the download page.
+
 ## 1.3.2
 
 ### Fixed

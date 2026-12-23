@@ -16,7 +16,7 @@ namespace WpMotor
     static class Installer
     {
         public const string Exe = "WP MOTOR.exe", Remover = "Kaldir.exe", List = "kurulum.txt";
-        const string Entry = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WP MOTOR",
+        const string Entry = Registration.Uninstall,
             AppPath = "Microsoft\\Windows\\CurrentVersion\\App Paths\\WP MOTOR.exe";
 
         /// <summary>Kısayolların yeri. Testler değiştirir.</summary>
@@ -87,7 +87,7 @@ namespace WpMotor
             if (all.Count == 0) return;
             EventWaitHandle e;
             if (EventWaitHandle.TryOpenExisting(Handoff.QuitEvent, out e)) using (e) e.Set();
-            DateTime until = DateTime.UtcNow.AddSeconds(15);
+            DateTime until = DateTime.UtcNow.AddSeconds(30);
             foreach (Process p in all)
                 if (!p.WaitForExit(Math.Max(1, (int)(until - DateTime.UtcNow).TotalMilliseconds)))
                     throw new Trouble(L.T("WP MOTOR hâlâ açık. Tepsi simgesine sağ tıklayıp Çıkış'ı seç, sonra yeniden dene."));

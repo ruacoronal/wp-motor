@@ -15,6 +15,8 @@ namespace WpMotor
     {
         public static readonly string[] Photos = { ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp" };
         public static readonly string[] Videos = { ".mp4", ".m4v", ".mov", ".mkv", ".wmv", ".avi", ".webm" };
+        /// <summary>Uygulamalar listesindeki kayıt. Kurulum programı yazar, program kurulu olup olmadığına buradan bakar.</summary>
+        internal const string Uninstall = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WP MOTOR";
         const string App = "WP MOTOR", PhotoId = "WpMotor.Foto", VideoId = "WpMotor.Video", SceneId = "WpMotor.Sahne", SceneExt = ".wpsahne",
             Verb = "WpMotor";
 

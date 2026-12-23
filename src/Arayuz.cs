@@ -64,6 +64,7 @@ namespace WpMotor
             u.eng.GaveUp += delegate { u.UiRun(u.Halt); };
             u.Shell();
             u.SettingsNote();
+            u.UpdateResult();
             u.Begin(safe, failed);
             Handoff.Take(); // yarım kalmış bir istek sonradan açılmasın
             Listen(ev, delegate { u.app.Dispatcher.BeginInvoke(new Action(u.Called)); });
@@ -71,7 +72,7 @@ namespace WpMotor
                 {
                     Listen(quit, delegate { u.app.Dispatcher.BeginInvoke(new Action(u.Quit)); });
                     if (file != null) u.app.Dispatcher.BeginInvoke(new Action(delegate { u.Wallpaper(file); }));
-                    if (!hidden) u.Show();
+                    if (!hidden || u.reopen) u.Show();
                     return u.app.Run();
                 }
         }
@@ -467,6 +468,7 @@ namespace WpMotor
             F<Button>("DosyaSec").Click += delegate { Pick(); };
             LibraryBox();
             BandButtons();
+            OfferUpdates();
             sceneId = Current();
             Editor();
             GalleryBar();
@@ -493,6 +495,7 @@ namespace WpMotor
             tick.Stop();
             compile.Stop();
             w = null;
+            showUpdate = null;
             page = null;
             havaDurum = null;
             smartNote = null;

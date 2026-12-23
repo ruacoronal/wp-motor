@@ -33,5 +33,6 @@ WP MOTOR has no telemetry, no account and no server of its own.
 | You click the weather widget | geocoding-api.open-meteo.com, then mgm.gov.tr (Turkey) or yr.no in your browser | The city name, then your province and district, or your location rounded to about 1 km |
 | You choose "IP address" as the location source and a weather widget, or a scene or schedule that follows the sun, is active | ipwho.is | Your IP address |
 | You turn on the version check (off by default; at most once a day, however often the program starts, and never in safe mode) or press "Check now" | api.github.com | A request for the latest release, with the program's name |
+| A new version is found and you turned on automatic installation (off by default), or you press "Install now" | github.com, which forwards to release-assets.githubusercontent.com | A request for the installer, with the program's name |
 
 As with any web request, these services see your IP address.

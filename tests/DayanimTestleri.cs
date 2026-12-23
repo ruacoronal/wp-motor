@@ -549,9 +549,10 @@ namespace WpMotor
         // ---- sürüm denetimi ----
         static void SurumDenetimiTest()
         {
-            Same(new Version(1, 12, 3), Updates.Tag("{\"url\":\"x\",\"tag_name\": \"v1.12.3\",\"name\":\"a\"}"));
-            Same(null, Updates.Tag("{\"tag_name\":\"son\"}"));
-            Same(null, Updates.Tag(null));
+            Same("1.12.3 False", Updates.Read("{\"url\":\"x\",\"tag_name\": \"v1.12.3\",\"name\":\"a\"}").V + " "
+                + Ota.Sound(Updates.Read("{\"tag_name\":\"v1.12.3\"}")));
+            Same(null, Updates.Read("{\"tag_name\":\"son\"}"));
+            foreach (string bad in new[] { null, "", "<html>", "[1]", "{\"tag_name\":", "{\"tag_name\":null}" }) Same(null, Updates.Read(bad), bad);
             Same(true, Updates.Newer(new Version(1, 10, 0), new Version(1, 9, 9, 0)));
             Same(false, Updates.Newer(new Version(1, 2, 0), new Version(1, 2, 0, 0)));
             Same(false, new Settings().Normalize().UpdateCheck, "kullanıcı açmadan ağa çıkmamalı");

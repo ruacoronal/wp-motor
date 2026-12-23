@@ -18,6 +18,7 @@ namespace WpMotor
         static int Main(string[] a)
         {
             if (a.Length == 3 && a[0] == "--dene") return Trial.Child(a[1], a[2]); // sahne denemesi kendi sürecini açar
+            if (a.Length == 3 && a[0] == "--sessiz") return FakeSetup(a[2]); // OtaBaslatmaTest bu dosyayı kurulum programı yerine çalıştırır
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             // Beklenen metinlerde ondalık ayracı virgül; İngilizce Windows'ta (GitHub) da aynı sonuç çıksın.
             System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Threading.Thread.CurrentThread.CurrentCulture =

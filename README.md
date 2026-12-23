@@ -62,6 +62,8 @@ Download `WP-MOTOR-Setup-<version>.exe` from [Releases](../../releases) and run 
 
 Prefer not to install? Download the zip instead, extract it anywhere you can write to and run `WP MOTOR.exe`.
 
+An installed copy can update itself: turn on **Settings > About > Install new versions automatically**. The zip version only tells you about a new version.
+
 The program is not code-signed, so Windows SmartScreen may warn you the first time. If you prefer, build it yourself; it takes one command.
 
 **Requirements:** 64-bit Windows 10 or 11, .NET Framework 4.8 (included in current Windows versions) and a graphics card with OpenGL 3.3. Live video in the Now playing widget needs Windows 10 version 1903 or later.
@@ -121,7 +123,7 @@ If it doesn't work, "Copy the error" gives you the text to send back. The guide 
 
 ## Privacy
 
-There is no telemetry and no account. The version check is off until you turn it on. Weather requests go to Open-Meteo with your location rounded to about 1 km. News and exchange rates are fetched only from the source you pick. See [PRIVACY.md](PRIVACY.md).
+There is no telemetry and no account. The version check and automatic updates are off until you turn them on. Weather requests go to Open-Meteo with your location rounded to about 1 km. News and exchange rates are fetched only from the source you pick. See [PRIVACY.md](PRIVACY.md).
 
 ## Contributing
 

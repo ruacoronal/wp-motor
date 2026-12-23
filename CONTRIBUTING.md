@@ -51,8 +51,8 @@ Turkish text in the source is the key. Wrap it as `L.T("...")` and add the Engli
 | `src/KucukResim.cs` | Gallery thumbnails: which cards are visible, compressed store for the rest |
 | `araclar/simge.ps1` | Draws the logo and the icon |
 | `araclar/surum-denetle.ps1` | Checks that a release tag matches `AssemblyVersion` |
-| `tests/` | Unit tests; `DayanimTestleri.cs` covers damaged files, recovery and the library, `OzellikTestleri.cs` playlists, rules, layouts, packages, frame rates and the AI guide, `ArayuzTestleri.cs` the parts of the window that work without showing it. `MotorTestleri.cs` runs the real engine on two hidden windows and is skipped without OpenGL 3.3, as on GitHub's build machines |
+| `tests/` | Unit tests; `DayanimTestleri.cs` covers damaged files, recovery and the library, `OzellikTestleri.cs` playlists, rules, layouts, packages, frame rates and the AI guide, `ArayuzTestleri.cs` the parts of the window that work without showing it, `GuncellemeTestleri.cs` the updater without network access. `MotorTestleri.cs` runs the real engine on two hidden windows and is skipped without OpenGL 3.3, as on GitHub's build machines |
 
 ## Releases
 
-Update `AssemblyVersion` and `CHANGELOG.md`, then push a tag such as `v1.2.0`. The workflow stops if the tag and `AssemblyVersion` differ; otherwise it builds, tests and publishes the installer and the zip.
+Update `AssemblyVersion` and `CHANGELOG.md`, then push a tag such as `v1.2.0`. The workflow stops if the tag and `AssemblyVersion` differ; otherwise it builds, tests and publishes the installer and the zip. Installed copies with automatic updates pick it up within a day, so keep the asset name `WP-MOTOR-Setup-<version>.exe`: the updater looks for exactly that.
